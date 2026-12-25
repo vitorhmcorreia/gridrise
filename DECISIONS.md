@@ -168,11 +168,22 @@ progress survives, since browsers keep it per host and not per path. The folder 
 means moving that history by hand, for no gain to the game).
 
 ## D30. Late endless levels get faster, not fuller (2026-12-25)
-Endless added balls up to 12 (7 in cores) and then sped up only the balls. Careful bots spent 87 to 99% of a late level
-waiting for a safe gap, and mostly lost to the clock. Now the number stops at 10 (5 in cores), and walls speed up with the
-balls: as much on a board, twice as much in a core, where a wall is a whole sheet. Careful bots now win flat levels 14, 20 and 28
-in 8, 3 and 3 of 8 games and lose mostly to the balls. Core levels take them about 20 seconds, where levels 12 and 16 used to take minutes.
-The balance run fails if the clock beats careful play more than once in four games, or if the perfect bot loses.
-*Limits:* these are bots. The careful one wins nearly every late core, the careless one none. A run saved in the middle of
-a level that changed starts that level over. *Considered:* a longer clock (more waiting), a shorter one (the same loss,
-sooner), and faster walls with 12 balls (no more losses to the clock, but flat levels took 1.5 to 3.5 times as long).
+Endless added balls up to 12 (7 in cores) and then sped up only the balls. Late levels had almost no safe gaps left, and careful
+bots mostly lost to the clock. In cores, 7 balls were too many even before they sped up. Now the number stops at 10 (5 in
+cores), and walls speed up with the balls. For walls in a core that bonus counts double: a wall there is a whole sheet, and
+core balls also gain a little speed at every level up to 15. Careful bots, 12 games for each level and rule:
+
+| Level | Won, before | Won, now | Seconds waiting per game, before | Now |
+| --- | --- | --- | --- | --- |
+| Flat 14 | 6 | 11 | 154 | 67 |
+| Flat 20 | 0 | 5 | 201 | 71 |
+| Core 12 | 8 | 12 | 146 | 24 |
+| Core 16 | 2 | 12 | 202 | 25 |
+
+The balance run fails if, at a level it plays, the clock beats careful play more than once in four games or the perfect bot loses.
+*Limits:* these are bots, and on flat levels waiting is still over 90% of a careful game: it is shorter, not gone. Flat level 24
+still loses two of four games to the clock (see the backlog). The careful bot wins nearly every late core and the careless one
+none. A run saved in the middle of a level that changed usually starts that level over; if its cuts still capture as much, it
+goes on under the new rules. *Considered:* a longer clock (more waiting), a shorter one (the same loss, sooner), and faster walls
+with 12 balls (roughly 1.5 to 2.5 times as long on flat levels, in five games per level). *Corrected the same day:* the first text
+gave the old share of waiting without the new one, and said that a saved level always starts over.

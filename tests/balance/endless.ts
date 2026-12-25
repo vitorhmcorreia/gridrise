@@ -4,8 +4,8 @@ import { CAREFUL, PERFECT } from '../../src/sim/bot';
 import { play } from './run';
 
 /**
- * One file per arena and half, so that the slow runs happen in parallel. A level is lost to the balls: if the
- * clock beats careful play more than once in four games, players spend it waiting for a gap that never comes.
+ * One file per arena and half, so that the slow runs happen in parallel. The clock may beat
+ * careful play once in four games. More often means that players wait for a gap that never comes.
  */
 export function endless(volume: boolean, levels: number[]) {
   for (const n of levels)

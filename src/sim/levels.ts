@@ -127,8 +127,8 @@ export const sectorOf = (id: string): SectorDef => SECTORS.find((s) => s.levels.
  * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras. A cube fills up
  * much faster than a board, so there a ball is added every second level. A crowded arena leaves no safe
  * gaps, and waiting for one is dull, so the number of balls stops early. From there on everything gets
- * faster, walls included, and lives get scarcer. Walls that stayed slow would close the gaps again. A
- * wall in a cube has a whole sheet to fill, so it gains twice as much.
+ * faster, walls included, and lives get scarcer. Walls that stayed slow would close the gaps again. In a
+ * cube that bonus counts double for walls: each is a whole sheet, and balls there also gain speed with `n`.
  */
 export function endlessLevel(n: number, volume: boolean, seed: number): LevelDef {
   const want = volume ? 2 + Math.floor((n - 1) / 2) : n + 1;
