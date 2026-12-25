@@ -9,6 +9,7 @@ import {
   type LevelBonus,
   type LevelConfig,
   type Pickup,
+  type Room,
   type SimEvent,
 } from './types';
 
@@ -375,7 +376,8 @@ export class Sim {
     cut.age += dt;
     const speed = this.cfg.build * (this.overclock > 0 ? 2 : 1);
     cut.halves.forEach((h, k) => {
-      if (h.state !== 'growing') return;
+      // The first half may have just won the level.
+      if (h.state !== 'growing' || this.status !== 'play') return;
       h.reach += speed * dt;
       while (h.grown < h.cells.length && h.dist[h.grown]! <= h.reach) this.cells[h.cells[h.grown++]!] = Cell.Build;
       if (h.grown === h.cells.length && h.reach >= h.maxDist + 0.5) this.finishHalf(cut, k);
@@ -495,6 +497,41 @@ export class Sim {
       }
     }
     this.regions = regions;
+  }
+
+  /** Bounds of every region that holds a ball, in cells. In a volume these are always exact boxes. */
+  rooms(): Room[] {
+    const out: Room[] = Array.from({ length: this.regions }, () => ({ lo: [99, 99, 99], hi: [0, 0, 0] }));
+    for (let i = 0; i < this.region.length; i++) {
+      const r = this.region[i]!;
+      if (!r) continue;
+      const { lo, hi } = out[r - 1]!;
+      const c = this.xyz(i);
+      for (let a = 0; a < 3; a++) {
+        lo[a] = Math.min(lo[a]!, c[a]!);
+        hi[a] = Math.max(hi[a]!, c[a]! + 1);
+      }
+    }
+    return out;
+  }
+
+  /** The cell itself if a wall can start there, else the nearest one in the same plane and region. */
+  nearestStart(normal: Axis, cell: [number, number, number]): [number, number, number] {
+    if (this.canCut(...cell) !== 'ball') return cell;
+    const home = this.region[this.idx(...cell)];
+    let best = cell;
+    let bd = 26;
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.region[i] !== home) continue;
+      const q = this.xyz(i);
+      if (q[normal] !== cell[normal]) continue;
+      const dd = (q[0] - cell[0]) ** 2 + (q[1] - cell[1]) ** 2 + (q[2] - cell[2]) ** 2;
+      if (dd < bd && this.canCut(...q) === null) {
+        bd = dd;
+        best = q;
+      }
+    }
+    return best;
   }
 
   private capture(cut: Cut): void {

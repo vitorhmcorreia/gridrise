@@ -27,7 +27,14 @@ const plan = (page) =>
     const bot = (window.__bot ??= new game.constructor.Bot(7, { tries: 30, jitter: 0, delay: 0.05, greed: 0.1, margin: 2 }));
     const a = bot.choose(game.sim);
     if (!a || a.value < 0.03) return null;
-    return { n: a.normal, now: game.normal, axes: game.sim.flat ? 2 : 3, at: view.project([a.x + 0.5, a.y + 0.5, a.z + 0.5]) };
+    const cell = [a.x, a.y, a.z];
+    const p = cell.map((v) => v + 0.5);
+    if (!game.sim.flat) {
+      // In a core a cut slides along the middle line of its room, so point there.
+      const r = game.sim.rooms().find((r) => cell.every((v, i) => v >= r.lo[i] && v < r.hi[i]));
+      r.lo.forEach((v, i) => i !== a.normal && (p[i] = (v + r.hi[i]) / 2));
+    }
+    return { n: a.normal, now: game.normal, axes: game.sim.flat ? 2 : 3, at: view.project(p) };
   });
 /** Wait for a condition in the page instead of for a fixed time, so slow machines get the same test. */
 const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: SLOW ? 60000 : 9000, polling: 50 }).then(() => true, () => false);

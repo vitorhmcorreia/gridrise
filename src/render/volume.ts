@@ -83,15 +83,8 @@ export class Volume {
   /** One bright room for each region that still holds a ball. */
   private syncRooms(instant = false): void {
     const { sim } = this;
-    const lo = Array.from({ length: sim.regions }, () => new Vector3(99, 99, 99));
-    const hi = Array.from({ length: sim.regions }, () => new Vector3());
-    for (let i = 0; i < sim.region.length; i++) {
-      const r = sim.region[i]!;
-      if (!r) continue;
-      const [x, y, z] = sim.xyz(i);
-      lo[r - 1]!.min(new Vector3(x, y, z));
-      hi[r - 1]!.max(new Vector3(x + 1, y + 1, z + 1));
-    }
+    const lo = sim.rooms().map((r) => new Vector3(...r.lo));
+    const hi = sim.rooms().map((r) => new Vector3(...r.hi));
     const old = this.rooms;
     this.rooms = lo.map((l, k) => {
       const h = hi[k]!;
@@ -204,6 +197,8 @@ export class Volume {
     const beat = G.uBeat.value;
     if (rise > 0.6) lines.box([0, 0, 0], [sim.w, sim.h, sim.d], theme.grid, 0.5 + lift, 1.6);
     const k = 1 - Math.exp(-dt * 11);
+    // With several rooms, the one being aimed at stands out.
+    const held = (r: Room) => !aim || this.rooms.length < 2 || [0, 1, 2].every((i) => aim.cell[i]! >= r.toLo.getComponent(i) && aim.cell[i]! < r.toHi.getComponent(i));
     for (const r of this.rooms) {
       r.lo.lerp(r.toLo, k);
       r.hi.lerp(r.toHi, k);
@@ -213,7 +208,7 @@ export class Volume {
       (u.uLo!.value as Vector3).copy(r.lo);
       (u.uHi!.value as Vector3).copy(r.hi);
       u.uHot!.value = Math.exp(-(now - r.at) * 3.5);
-      if (rise > 0.6) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, 1.35 + beat * 0.6 + (u.uHot!.value as number) * 2, 2.8, eye);
+      if (rise > 0.6) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, (1.35 + beat * 0.6) * (held(r) ? 1 : 0.4) + (u.uHot!.value as number) * 2, 2.8, eye);
     }
     for (const c of this.crystals) lines.box(c.lo.map((v) => v + 0.08), c.hi.map((v) => v - 0.08), theme.rim, 0.12 + lift * 0.8 + 1.6 * Math.exp(-(now - c.at) * 3), 1.2);
     const age = now - this.broken.at;

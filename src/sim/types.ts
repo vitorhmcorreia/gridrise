@@ -51,6 +51,12 @@ export interface Pickup {
   life: number;
 }
 
+/** The box around one region, from `lo` up to but not including `hi`. */
+export interface Room {
+  lo: [number, number, number];
+  hi: [number, number, number];
+}
+
 export interface LevelConfig {
   w: number;
   h: number;

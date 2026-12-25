@@ -233,7 +233,18 @@ export class Game {
     if (sim.flat) {
       q[0] += dx;
       q[1] += dy;
-    } else q[this.normal] += dx || dy;
+    } else {
+      // Left and right slide the cut. Up and down move to the next room when there is one.
+      const rooms = sim.rooms();
+      const n = this.normal;
+      const now = rooms.findIndex((r) => c.every((v, i) => v >= r.lo[i]! && v < r.hi[i]!));
+      const room = rooms[dy && rooms.length > 1 ? (now + dy + rooms.length) % rooms.length : Math.max(0, now)]!;
+      const mid = room.lo.map((v, i) => (v + room.hi[i]!) >> 1) as [number, number, number];
+      const from = now >= 0 && (!dy || rooms.length < 2) ? c[n] + (dx || dy) : mid[n];
+      mid[n] = Math.max(room.lo[n], Math.min(room.hi[n] - 1, from));
+      this.cell = sim.nearestStart(n, mid);
+      return;
+    }
     this.cell = q.map((v, i) => Math.max(0, Math.min(max[i]!, v))) as [number, number, number];
   }
 

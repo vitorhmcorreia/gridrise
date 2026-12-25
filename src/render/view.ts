@@ -1,7 +1,7 @@
-import { Color, Group, MathUtils, PerspectiveCamera, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
+import { Box3, Color, Group, MathUtils, PerspectiveCamera, Ray, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
 import type { ThemeId } from '../sim/levels';
 import type { Sim } from '../sim/sim';
-import { Cell, type Axis, type SimEvent } from '../sim/types';
+import { type Axis, type SimEvent } from '../sim/types';
 import { Actors } from './actors';
 import { Backdrop } from './backdrop';
 import { Lines, Particles, Shape, Sprites } from './batch';
@@ -316,36 +316,34 @@ export class View {
       if (t < 0 || x < -m || y < -m || x > sim.w + m || y > sim.h + m) return null;
       return [MathUtils.clamp(Math.floor(x), 0, sim.w - 1), MathUtils.clamp(Math.floor(y), 0, sim.h - 1), 0];
     }
-    // Volume: slide the sheet along its own axis by finding where the pointer's ray passes
-    // closest to the axis line through the middle of the box.
-    const dims = [sim.w, sim.h, sim.d];
-    const c = new Vector3(sim.w / 2, sim.h / 2, sim.d / 2);
+    // Volume: first the room under the pointer, then slide the sheet along that room's own middle
+    // line, to where the pointer's ray passes closest. Every aim is then a cut that can be made.
+    const mid = new Vector3();
+    let room = null;
+    let least = Infinity;
+    for (const r of sim.rooms()) {
+      mid.set(r.lo[0] + r.hi[0], r.lo[1] + r.hi[1], r.lo[2] + r.hi[2]).multiplyScalar(0.5);
+      const box = new Box3(new Vector3(...r.lo), new Vector3(...r.hi));
+      const local = new Ray(o, d);
+      const off = local.distanceToPoint(mid) / box.getSize(new Vector3()).length() + (local.intersectsBox(box) ? 0 : 10);
+      if (off < least) {
+        least = off;
+        room = r;
+      }
+    }
+    if (!room) return null;
+    const { lo, hi } = room;
+    mid.set(lo[0] + hi[0], lo[1] + hi[1], lo[2] + hi[2]).multiplyScalar(0.5);
     const ax = new Vector3().setComponent(normal, 1);
-    const r = o.clone().sub(c);
+    const r = o.clone().sub(mid);
     const b = d.dot(ax);
     const den = 1 - b * b;
     if (den < 0.02) return null;
     const s = (ax.dot(r) - b * d.dot(r)) / den;
-    const at = MathUtils.clamp(c.getComponent(normal) + s, 0.01, dims[normal]! - 0.01);
-    const plane = new Plane(ax, -at);
-    const den2 = plane.normal.dot(d);
-    const hit = Math.abs(den2) < 0.03 ? c.clone() : o.clone().addScaledVector(d, -(plane.normal.dot(o) + plane.constant) / den2);
-    const cell = [0, 1, 2].map((k) => MathUtils.clamp(Math.floor(k === normal ? at : hit.getComponent(k)), 0, dims[k]! - 1)) as [number, number, number];
-    if (sim.cells[sim.idx(...cell)] === Cell.Open) return cell;
-    // Over captured ground: take the nearest open cell in the same plane.
-    let best: [number, number, number] | null = null;
-    let bd = Infinity;
-    for (let i = 0; i < sim.cells.length; i++) {
-      if (sim.cells[i] !== Cell.Open) continue;
-      const q = sim.xyz(i);
-      if (q[normal] !== cell[normal]) continue;
-      const dd = (q[0] - cell[0]) ** 2 + (q[1] - cell[1]) ** 2 + (q[2] - cell[2]) ** 2;
-      if (dd < bd) {
-        bd = dd;
-        best = q;
-      }
-    }
-    return best;
+    const at = MathUtils.clamp(mid.getComponent(normal) + s, lo[normal] + 0.01, hi[normal] - 0.01);
+    const hit = Math.abs(b) < 0.03 ? mid : o.clone().addScaledVector(d, (at - o.getComponent(normal)) / b);
+    const cell = [0, 1, 2].map((k) => Math.floor(MathUtils.clamp(k === normal ? at : hit.getComponent(k), lo[k]! + 0.01, hi[k]! - 0.01))) as [number, number, number];
+    return sim.nearestStart(normal, cell);
   }
 
   /** Where a point of the arena lands on screen, in CSS pixels. */
