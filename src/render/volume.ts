@@ -7,8 +7,10 @@ import { G, NOISE } from './shared';
 import { DANGER, HALF_COLORS, type Theme } from './themes';
 
 type BoxMesh = Mesh<BoxGeometry, ShaderMaterial>;
+type Values = Record<string, unknown>;
 interface Room {
   mesh: BoxMesh;
+  own: { uLo: Vector3; uHi: Vector3; uHot: number };
   /** Current bounds, easing towards the target ones: captured walls slam shut. */
   lo: Vector3;
   hi: Vector3;
@@ -26,6 +28,19 @@ const glow = { transparent: true, depthWrite: false, blending: AdditiveBlending 
 const UNIT = new BoxGeometry(1, 1, 1);
 
 /**
+ * A mesh that shares its material and brings its own uniform values. A material of its own would
+ * cost the renderer up to 40 ms on first use, right at the capture the player is waiting for.
+ */
+function sharing(material: ShaderMaterial, own: Values): BoxMesh {
+  const mesh = new Mesh(UNIT, material);
+  mesh.onBeforeRender = () => {
+    for (const k in own) material.uniforms[k]!.value = own[k];
+    material.uniformsNeedUpdate = true;
+  };
+  return mesh;
+}
+
+/**
  * The 3D arena. The space the balls can still reach is a bright room with a solid grid on its
  * far walls. Everything captured turns into dark crystal, so what is left to cut is always the
  * brightest thing on screen.
@@ -39,6 +54,9 @@ export class Volume {
   private broken = { at: -9, lo: [0, 0, 0], hi: [0, 0, 0] };
   private uRise = { value: 0 };
   private quad = new PlaneGeometry(1, 1);
+  private uLift = { value: 0 };
+  private roomMat: ShaderMaterial;
+  private crystalMat: ShaderMaterial;
 
   constructor(private sim: Sim, private theme: Theme) {
     const sheetMat = (ghost: boolean) =>
@@ -60,10 +78,14 @@ export class Volume {
     this.sheet.renderOrder = 12;
     this.ghost.renderOrder = 11;
     this.group.add(this.sheet, this.ghost);
+    this.roomMat = this.roomMaterial();
+    this.crystalMat = this.crystalMaterial();
     this.syncRooms(true);
-    // Never drawn: it makes the crystal shader compile while loading, not at the first capture.
-    const warm = new Mesh(UNIT, this.crystalMaterial(new Vector3(1, 1, 1), new Vector3(1, 0, 0), 0));
-    warm.visible = false;
+    // A speck whose every pixel is thrown away: it sets up the crystal shader while loading, not at
+    // the first capture. It has to be drawn for that, so hiding it would not do.
+    const warm = sharing(this.crystalMat, { uS: new Vector3(1, 1, 1), uDir: new Vector3(1, 0, 0), uAt: 1e9, uSeed: 0 });
+    warm.scale.setScalar(0.001);
+    warm.frustumCulled = false;
     this.group.add(warm);
   }
 
@@ -91,21 +113,18 @@ export class Volume {
       const mid = l.clone().add(h).multiplyScalar(0.5);
       // Start from the room this one was cut out of, so the wall can be seen to close in.
       const from = old.find((o) => ['x', 'y', 'z'].every((a) => mid[a as 'x'] > o.toLo[a as 'x'] && mid[a as 'x'] < o.toHi[a as 'x']));
-      const mesh = this.roomMesh();
+      const own = { uLo: new Vector3(), uHi: new Vector3(), uHot: 0 };
+      const mesh = sharing(this.roomMat, own);
+      mesh.renderOrder = 1;
       this.group.add(mesh);
-      return { mesh, lo: (from && !instant ? from.lo : l).clone(), hi: (from && !instant ? from.hi : h).clone(), toLo: l, toHi: h, at: instant ? -9 : G.uTime.value };
+      return { mesh, own, lo: (from && !instant ? from.lo : l).clone(), hi: (from && !instant ? from.hi : h).clone(), toLo: l, toHi: h, at: instant ? -9 : G.uTime.value };
     });
-    for (const o of old) {
-      this.group.remove(o.mesh);
-      o.mesh.material.dispose();
-    }
+    for (const o of old) this.group.remove(o.mesh);
   }
 
-  private roomMesh(): BoxMesh {
+  private roomMaterial(): ShaderMaterial {
     const { sim, theme } = this;
-    const m = new Mesh(
-      UNIT,
-      new ShaderMaterial({
+    return new ShaderMaterial({
         side: BackSide,
         uniforms: { ...G, uLo: { value: new Vector3() }, uHi: { value: new Vector3() }, uFull: { value: new Vector3(sim.w, sim.h, sim.d) }, uGrid: { value: theme.grid }, uFloor: { value: theme.floor }, uRim: { value: theme.rim }, uRise: this.uRise, uHot: { value: 0 } },
         vertexShader: `uniform vec3 uLo, uHi; varying vec3 vP, vN; void main(){ vP = mix(uLo, uHi, position+.5); vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
@@ -118,20 +137,17 @@ export class Volume {
             for(int i=0;i<16;i++){ if(i>=uBallCount) break; vec3 b = uBalls[i].xyz; if(any(lessThan(b,uLo)) || any(greaterThan(b,uHi))) continue; vec2 bp = an.x > .5 ? b.zy : an.y > .5 ? b.xz : b.xy; float gap = abs(dot(vP-b, vN)); vec2 d = p-bp; float r = length(d);
               float k = uBalls[i].w/(1.+gap*.13); col += uBallColors[i]*k*(exp(-r*r*.42)*.6 + (1.-smoothstep(.04,.13,abs(r-.62)))*1.1 + exp(-min(abs(d.x),abs(d.y))*16.)*exp(-r*.28)*.3); }
             float y = vP.y/uFull.y; col *= smoothstep(0.,.15, uRise*1.3 - y); col += uRim*exp(-abs(uRise*1.3-y)*16.)*step(uRise,.99); gl_FragColor = vec4(col, 1.); }`,
-      }),
-    );
-    m.renderOrder = 1;
-    return m;
+    });
   }
 
-  private crystalMaterial(s: Vector3, dir: Vector3, now: number): ShaderMaterial {
+  private crystalMaterial(): ShaderMaterial {
     return new ShaderMaterial({
         transparent: true,
         depthWrite: false,
         blending: NormalBlending,
         premultipliedAlpha: true,
         side: FrontSide,
-        uniforms: { ...G, uS: { value: s }, uCol: { value: this.theme.rim }, uBase: { value: this.theme.building }, uWin: { value: this.theme.windows }, uAt: { value: now }, uDir: { value: dir }, uSeed: { value: (now * 7.3) % 90 }, uLift: this.uLift },
+        uniforms: { ...G, uS: { value: new Vector3(1, 1, 1) }, uCol: { value: this.theme.rim }, uBase: { value: this.theme.building }, uWin: { value: this.theme.windows }, uAt: { value: 0 }, uDir: { value: new Vector3(1, 0, 0) }, uSeed: { value: 0 }, uLift: this.uLift },
         vertexShader: `uniform vec3 uS; varying vec3 vP, vN; void main(){ vP = (position+.5)*uS; vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
         fragmentShader: /* glsl */ `${NOISE}
           uniform vec3 uS, uCol, uDir, uBase; uniform vec3 uWin[3]; uniform float uTime, uAt, uSeed, uBeat, uLift; varying vec3 vP, vN;
@@ -150,14 +166,13 @@ export class Volume {
     const dir = new Vector3();
     dir.setComponent(normal, lo[normal]! >= origin[normal]! ? 1 : -1);
     const now = G.uTime.value;
-    const mesh = new Mesh(UNIT, this.crystalMaterial(s, dir, now));
+    const mesh = sharing(this.crystalMat, { uS: s, uDir: dir, uAt: now, uSeed: (now * 7.3) % 90 });
     mesh.position.set((lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2);
     mesh.scale.copy(s).multiplyScalar(0.996);
     mesh.renderOrder = 13;
     this.group.add(mesh);
     this.crystals.push({ mesh, lo, hi, at: now });
   }
-  private uLift = { value: 0 };
 
   onEvent(e: SimEvent): void {
     if (e.t === 'halfDone') this.syncRooms();
@@ -212,11 +227,10 @@ export class Volume {
       r.hi.lerp(r.toHi, k);
       r.mesh.position.copy(r.lo).add(r.hi).multiplyScalar(0.5);
       r.mesh.scale.copy(r.hi).sub(r.lo);
-      const u = r.mesh.material.uniforms;
-      (u.uLo!.value as Vector3).copy(r.lo);
-      (u.uHi!.value as Vector3).copy(r.hi);
-      u.uHot!.value = Math.exp(-(now - r.at) * 3.5);
-      if (rise > 0.6 && r.mesh.visible) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, (1.35 + beat * 0.6) * (held(r) ? 1 : 0.4) + (u.uHot!.value as number) * 2, 2.8, eye);
+      r.own.uLo.copy(r.lo);
+      r.own.uHi.copy(r.hi);
+      r.own.uHot = Math.exp(-(now - r.at) * 3.5);
+      if (rise > 0.6 && r.mesh.visible) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, (1.35 + beat * 0.6) * (held(r) ? 1 : 0.4) + r.own.uHot * 2, 2.8, eye);
     }
     for (const c of this.crystals) lines.box(c.lo.map((v) => v + 0.08), c.hi.map((v) => v - 0.08), theme.rim, 0.12 + lift * 0.8 + 1.6 * Math.exp(-(now - c.at) * 3), 1.2);
     const age = now - this.broken.at;
@@ -262,7 +276,8 @@ export class Volume {
   }
 
   dispose(): void {
-    for (const c of [...this.crystals, ...this.rooms]) c.mesh.material.dispose();
+    this.roomMat.dispose();
+    this.crystalMat.dispose();
     this.sheet.material.dispose();
     this.ghost.material.dispose();
     this.quad.dispose();
