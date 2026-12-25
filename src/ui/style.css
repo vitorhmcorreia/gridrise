@@ -979,6 +979,9 @@ kbd {
   }
 }
 @media (max-height: 520px) {
+  .s-title .btn small {
+    display: none;
+  }
   .tag {
     margin: 8px 0 10px;
   }
@@ -1021,6 +1024,14 @@ kbd {
   .medal small {
     display: none;
   }
+}
+.panel .opened {
+  color: #ffd34d;
+  font-weight: 700;
+  font-size: 19px;
+}
+.panel .tally {
+  margin-top: 14px;
 }
 @media (prefers-reduced-motion: reduce) {
   .card,

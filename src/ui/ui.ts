@@ -174,7 +174,7 @@ export class Ui {
           { class: 'menu' },
           this.btn(started ? 'Continue' : 'Play', () => this.act.play(this.save.next()), 'big', { 'data-first': true }),
           this.btn('Sectors', () => this.select()),
-          this.btn('Daily run', () => this.act.endless('daily'), '', { 'data-note': daily.day === today() ? `Today ${fmt(daily.score)}` : 'The same for everyone, today only' }),
+          this.btn('Daily run', () => this.act.endless('daily'), '', { 'data-note': daily.day === today() ? `Today ${fmt(daily.score)}` : 'New every day' }),
           this.btn('Endless', () => this.act.endless('flat'), '', { 'data-note': best.flat ? `Best ${fmt(best.flat)}` : 'The 1992 rules' }),
           this.btn('Endless core', () => this.act.endless('volume'), '', { 'data-note': best.volume ? `Best ${fmt(best.volume)}` : 'In three dimensions' }),
           this.btn('How to play', () => this.how(() => this.title())),

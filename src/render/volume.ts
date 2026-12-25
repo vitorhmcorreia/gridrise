@@ -143,8 +143,7 @@ export class Volume {
       });
   }
 
-  private crystal(cells: number[], normal: Axis, origin: readonly number[]): void {
-    const [lo, hi] = this.bounds(cells);
+  private crystal(lo: number[], hi: number[], normal: Axis, origin: readonly number[]): void {
     const s = new Vector3(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!);
     const dir = new Vector3();
     dir.setComponent(normal, lo[normal]! >= origin[normal]! ? 1 : -1);
@@ -160,7 +159,14 @@ export class Volume {
 
   onEvent(e: SimEvent): void {
     if (e.t === 'halfDone') this.syncRooms();
-    else if (e.t === 'capture') this.crystal(e.cells, e.normal, e.origin);
+    else if (e.t === 'capture') this.crystal(...this.bounds(e.cells), e.normal, e.origin);
+    else if (e.t === 'won') {
+      // The rooms that are left fill up too: a finished core is one lit block.
+      for (const r of this.rooms) {
+        this.crystal(r.toLo.toArray(), r.toHi.toArray(), 1, [0, 0, 0]);
+        r.mesh.visible = false;
+      }
+    }
     else if (e.t === 'halfBroken' && e.cells.length) {
       const [lo, hi] = this.bounds(e.cells);
       this.broken = { at: G.uTime.value, lo, hi };
@@ -208,7 +214,7 @@ export class Volume {
       (u.uLo!.value as Vector3).copy(r.lo);
       (u.uHi!.value as Vector3).copy(r.hi);
       u.uHot!.value = Math.exp(-(now - r.at) * 3.5);
-      if (rise > 0.6) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, (1.35 + beat * 0.6) * (held(r) ? 1 : 0.4) + (u.uHot!.value as number) * 2, 2.8, eye);
+      if (rise > 0.6 && r.mesh.visible) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, (1.35 + beat * 0.6) * (held(r) ? 1 : 0.4) + (u.uHot!.value as number) * 2, 2.8, eye);
     }
     for (const c of this.crystals) lines.box(c.lo.map((v) => v + 0.08), c.hi.map((v) => v - 0.08), theme.rim, 0.12 + lift * 0.8 + 1.6 * Math.exp(-(now - c.at) * 3), 1.2);
     const age = now - this.broken.at;
