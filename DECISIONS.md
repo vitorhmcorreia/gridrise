@@ -129,7 +129,8 @@ touched. A touch shorter than 300 ms now builds in place, and the offset only gr
 ## D24. Quality rises only in menus (2026-12-25)
 Replaces how Auto moved in D8. It used to try higher settings during play and fall back, which showed as stutter every
 few seconds. Now play can only lower it, a setting that failed is not tried again, and the result is remembered. On the
-reference laptop 95% of frames at 1080p take 17 ms or less, except the last core, at 21 ms.
+reference laptop, 95% of frames took about 17 ms or less in a 1080p window, in each of the five levels measured last. The
+3D picture is drawn at about 1400 × 790 there and scaled up. Single slow frames of 20 to 35 ms still happen.
 
 ## D25. Difficulty has a target for each sector (2026-12-25)
 A careless bot should win about 60 to 95% of the first sector's levels, then 40 to 75%, 20 to 60% and 12 to 50%. The
