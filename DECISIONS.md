@@ -155,3 +155,10 @@ without. Growing through a lit one now takes two and a half times as long, so th
 The first clocks were many times longer than any level needed. From the second sector they are shorter, with a floor: the
 balance run fails if a level gives less than 4.5 seconds for each cut that a careful player makes. The number is an
 estimate of a person's pace, not a measurement (see the backlog).
+
+## D29. The GitHub repo is called gridrise, the local folder stays jezzball3d (2026-12-25)
+The repo now carries the game's name, and so does its address on GitHub Pages. The old repo address redirects, but the old
+Pages address does not. That was accepted because the game had been out for a few hours and shared with nobody. Saved
+progress survives, since browsers keep it per host and not per path. The folder keeps its name because the tools around it
+(session history, shared notes) find the project by its path. *Considered:* renaming the folder too (it can be done, but it
+means moving that history by hand, for no gain to the game).

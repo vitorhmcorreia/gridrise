@@ -3,7 +3,7 @@
 **Cut the grid. Raise the city.** A 3D take on JezzBall (1992) with a synthwave look and a soundtrack made
 entirely in code. It runs in the browser, on desktop and phones.
 
-**[Play it here](https://vitorhmcorreia.github.io/jezzball3d/)**, sound on.
+**[Play it here](https://vitorhmcorreia.github.io/gridrise/)**, sound on.
 
 ![A sunset-coloured grid with a neon city rising on the captured side](docs/img/play.jpg)
 
