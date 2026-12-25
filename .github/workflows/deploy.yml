@@ -27,6 +27,32 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+  # Real browsers on software graphics: slow and timing-sensitive, so they report but do not block a deploy.
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: chromium, run: 'SOFTWARE=1 node scripts/e2e.mjs' }
+          - { name: firefox, run: 'xvfb-run -a -s "-screen 0 1280x800x24" node scripts/firefox.mjs firefox.png' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.name }}
+      - run: npm run build
+      - run: ${{ matrix.run }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: '*.png'
+          if-no-files-found: ignore
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: check

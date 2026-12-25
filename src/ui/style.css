@@ -760,7 +760,8 @@ kbd {
 .meter {
   position: relative;
   height: 14px;
-  background: rgb(10 4 32 / 0.74);
+  background: rgb(10 4 32 / 0.82);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.42);
   transform: skewX(-22deg);
 }
 .fill {
