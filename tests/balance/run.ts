@@ -61,6 +61,7 @@ export function balance(sector: number) {
         plain.push(count(bare));
       }
       // Bots cut without hesitating. A person needs a few seconds for each.
+      expect(wins.length).toBeGreaterThan(0);
       expect(level.time / avg((s) => s.cuts, wins)).toBeGreaterThan(4.5);
       const total = (l: Sim[]) => l.reduce((a, s) => a + (s.status === 'won' ? s.score + s.bonus().total : 0), 0);
       paid.bold += total(best);

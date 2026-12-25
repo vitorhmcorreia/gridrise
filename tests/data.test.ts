@@ -67,9 +67,10 @@ describe('songs', () => {
   it('fill whole bars and stay in range', () => {
     for (const s of Object.values(SONGS)) {
       expect(s.bass.length % 16).toBe(0);
-      const steps = s.chords.length * 16;
-      for (const n of s.lead) {
-        expect(n.step + n.len).toBeLessThanOrEqual(Math.max(steps, Math.ceil((n.step + n.len) / steps) * steps));
+      expect(s.lead.length).toBeGreaterThan(0);
+      for (const [i, n] of s.lead.entries()) {
+        // One note at a time, and the last one ends within the eight bars of the tune.
+        expect(n.step + n.len).toBeLessThanOrEqual(s.lead[i + 1]?.step ?? 8 * 16);
         expect(n.midi).toBeGreaterThan(50);
         expect(n.midi).toBeLessThan(100);
       }

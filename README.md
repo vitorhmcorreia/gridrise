@@ -24,7 +24,7 @@ enough of it, usually 75%, before the clock or your lives run out.
 | Turn the wall | Right-click or Space | TURN, or tap with a second finger | B, X or Y |
 | Look around a core | Scroll, or A and D | Arrows | Shoulder buttons |
 | Pause | Esc | Pause button | Start |
-| Try again, mute | R, M | In the pause menu | In the pause menu |
+| Try again, mute | R, M | In the pause menu (mute is under Settings) | In the pause menu (mute is under Settings) |
 
 ## What's in it
 
@@ -51,7 +51,7 @@ On an upright phone the board turns to fill the screen:
 
 ## Run it yourself
 
-Needs Node 22 or newer.
+Needs Node 22.13 or a later 22, 24, or 26 and newer.
 
 ```sh
 npm install

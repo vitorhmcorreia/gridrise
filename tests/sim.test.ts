@@ -174,7 +174,7 @@ describe('board mechanics', () => {
   const steps = (s: Sim, seconds: number) => {
     for (let t = 0; t < seconds; t += STEP) s.step();
   };
-  it('a lit firewall stops balls, a dark one lets them through, and walls ignore both', () => {
+  it('a lit firewall stops balls, a dark one lets them through, and walls grow through both', () => {
     const gates = [{ r: [15, 0, 2, 20] as [number, number, number, number], on: 3, off: 3 }];
     const s = lone({ gates }, [10, 10, 0.5], [6, 0.01, 0]);
     steps(s, 1.5);

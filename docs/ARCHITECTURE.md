@@ -28,10 +28,10 @@ those events. They never change it.
 | --- | --- | --- |
 | `src/core` | The seeded random number generator | nothing |
 | `src/sim` | Rules, levels, and a bot that plays | `core` |
-| `src/render` | Everything drawn with WebGL | `sim` (types and state, read only) |
+| `src/render` | Everything drawn with WebGL | `core`, `sim` (types and state, read only) |
 | `src/audio` | Synthesizer, songs, effects | `sim` (types only) |
 | `src/input` | Turning devices into intentions | nothing from the game |
-| `src/ui` | Menus and HUD, in plain DOM | `sim` (types and level data) |
+| `src/ui` | Menus and HUD, in plain DOM | `sim` (types and level data), `render/themes.ts` (colours), `game/save.ts` (types and medal rules) |
 | `src/game` | Glue: phases, saving, who hears about what | all of them |
 
 ## A frame
@@ -60,11 +60,13 @@ smooth on a 60, 75 or 144 Hz screen while the rules always run at the same rate.
 | `save.ts` | Progress, settings, best runs and runs in progress |
 
 - **Trying again** (R) skips the card and the camera move, and gives control back in a third of a second.
-- **Runs.** Endless and daily runs are stored when the game pauses or loses focus, and whenever a wall breaks. What is stored is
+- **Runs.** Endless and daily runs are stored when the game pauses or loses focus, whenever a wall breaks, and between levels. A lost
+  run is removed and its score listed at the moment it is lost, before the result shows. What is stored is
   the list of cuts, not the state: `Sim.replay()` plays them again and arrives at the same moment. If an update of the
   game makes them lead elsewhere, that level starts over. Giving a run up is asked twice, and its points still count.
 - **Click buffer.** A click up to 140 ms before the current wall finishes is kept and used when it does.
-- **Resuming** eases time back in over half a second. A level whose window loses focus before it begins starts paused.
+- **Resuming** holds time almost still for just under half a second, then eases it back in over about as long again. A level whose
+  window loses focus before it begins starts paused.
 
 ## The simulation (`src/sim`)
 
@@ -91,7 +93,7 @@ corner. The speed limit, step length and cell size together keep a ball from cro
 
 **Board mechanics** are plain data on a level:
 
-| Field | Sector | Rule |
+| Field | First met in | Rule |
 | --- | --- | --- |
 | `blocks` | all | Solid ground that was never open |
 | `slick` | Neon Harbor | Balls move twice as fast there |
@@ -100,7 +102,7 @@ corner. The speed limit, step length and cell size together keep a ball from cro
 
 **Score.** A capture pays for its share of the board, more than twice as much for double the share, times the number
 of balls and the multiplier. Captures under 6% leave the multiplier alone. At the end, ground from 5 points above the
-goal and a quick finish each add a part of the level's own score.
+goal and a quick finish each add a part of the level's own score. Lives left and seconds left add small fixed amounts.
 
 **Kinds of play.** Campaign levels are written by hand (`SECTORS`). `endlessLevel()` follows the 1992 rules.
 `dailyLevel()` mixes balls, pickups and obstacles from a seed made of the date, so it is the same for everyone.
@@ -128,7 +130,8 @@ start time and colours. `regrade()` limits each height by what is behind and bes
 never hides ground that is still in play.
 
 **Batches.** `Sprites`, `Lines` and `Particles` are each a single draw call. Anything may add to them during a
-frame. Icons and glows are shapes computed in the shader, so there are no image files to load.
+frame. Icons and glows are shapes computed in the shader, so they need no image files. The only pictures
+the game loads are the four sector cards in the menu.
 
 **The core.** Regions that hold balls are drawn as lit boxes and captured space as dark crystal. Each ball has a
 ring on the three far walls. While aiming, a dashed line joins each ball to the cut, to show which side it is on
@@ -175,7 +178,7 @@ offline one is how levels and spectra are measured (`scripts/audio.mjs`).
 ## Input (`src/input`)
 
 `Input` reports aim, cut, turn and orbit, and never touches the game directly. The mouse builds on press. Touch
-has two forms: a tap (under 0.3 s) builds right under the finger, and holding aims 58 pixels above it, so that the hand doesn't
+has two forms: a tap (under 0.3 s, or 0.4 s if the finger stays still) builds right under the finger, and holding aims 58 pixels above it, so that the hand doesn't
 hide the spot, and builds on release. The arrow keys move an aim cell for playing without a pointer. A gamepad has no
 events in browsers, so `poll()` reads it once per frame; it also drives the menus.
 
@@ -194,7 +197,7 @@ default, so a damaged save can never stop the game from starting.
 | Command | What it does |
 | --- | --- |
 | `npm test` | Rules, game flow, framing, saves, levels and songs. A few seconds |
-| `npm run balance` | Bots play every level: perfect, careful, careless and timid. Prints a table, and fails if a sector leaves its difficulty band or timid play pays better |
+| `npm run balance` | Bots play every level: perfect, careful, careless and timid. Prints a table, and fails if a sector leaves its difficulty band or timid play pays better. Not part of CI (two minutes on eight cores), so run it after changing rules or levels |
 | `npm run e2e` | Builds, then plays with real mouse, keys and touch, and a simulated gamepad, in Chromium |
 | `node scripts/firefox.mjs` | Smoke test in Firefox (needs a screen, or `xvfb-run`) |
 | `node scripts/perf.mjs` | Through `shot.mjs`: GPU, CPU and frame times for chosen levels and quality |
@@ -203,6 +206,6 @@ default, so a damaged save can never stop the game from starting.
 
 Adding `?debug` to the address exposes `window.game` and `window.view`, which the scripts use.
 
-`.github/workflows/deploy.yml` runs lint, tests and build on each push, and publishes `main` to GitHub Pages if
+`.github/workflows/deploy.yml` runs lint, tests and build on each push to `main` and each pull request, and publishes `main` to GitHub Pages if
 they pass. The browser tests run beside it. They report, but don't block, because the runners have no graphics
 card.

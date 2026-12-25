@@ -16,7 +16,7 @@ export const TIERS: Record<Exclude<QualityName, 'auto'>, Tier> = {
 /**
  * Watches frame times and moves the pixel budget. It counts late frames rather than averaging,
  * because those are the ones a player feels. During play it only ever steps down. Steps up wait for
- * menus, where a hitch costs nothing, and never go back to a setting that has already failed.
+ * menus, where a hitch costs nothing. A setting that failed is off limits at first, and that limit fades slowly.
  */
 export class Governor {
   mp = 1.1;

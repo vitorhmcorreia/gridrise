@@ -407,7 +407,7 @@ export class Game {
     this.audio.intensity = p > 0.62 || sim.lives === 1 || sim.timeLeft < 15 ? 3 : p > 0.14 || this.phaseTime > 14 ? 2 : 1;
   }
 
-  private ending: { won: boolean; reason?: 'lives' | 'time' } = { won: false };
+  private ending: { won: boolean; reason?: 'lives' | 'time'; best?: boolean } = { won: false };
   private end(won: boolean, reason?: 'lives' | 'time'): void {
     this.phase = 'ending';
     this.phaseTime = 0;
@@ -422,6 +422,9 @@ export class Game {
       this.ui.banner(this.sim.pct >= this.sim.overload + 0.05 ? 'Blinding' : this.sim.pct >= this.sim.overload ? 'Overload' : 'Sector online', 'win');
       this.audio.intensity = 3;
     } else {
+      // Settle a lost run now, not when the result shows: closing the page in between must not bring it back.
+      const { run, sim } = this;
+      if (run.kind !== 'level') this.ending.best = this.save.finishRun(run.kind, { score: run.score + sim.score, level: run.n, day: run.kind === 'daily' ? run.seed : today() });
       sfx?.lost();
       this.view.setShot('over');
       this.audio.intensity = 0;
@@ -448,7 +451,7 @@ export class Game {
     } else {
       run.score = score;
       if (won) this.save.data.runs[run.kind] = { n: run.n + 1, seed: run.seed, score };
-      else best = this.save.finishRun(run.kind, { score, level: run.n, day: run.kind === 'daily' ? run.seed : today() });
+      else best = this.ending.best ?? false;
       this.save.write();
     }
     if (won) this.view.setShot('finish');

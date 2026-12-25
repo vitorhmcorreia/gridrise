@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Audio } from '../src/audio/engine';
 import { Game } from '../src/game/game';
 import { Save } from '../src/game/save';
@@ -125,6 +125,9 @@ describe('game flow', () => {
 });
 
 describe('runs', () => {
+  // A run picks its seed at random. Here it must be the same each time, or balls sometimes break the wall.
+  beforeEach(() => void vi.spyOn(Math, 'random').mockReturnValue(0.25));
+  afterEach(() => void vi.restoreAllMocks());
   const win = () => {
     run(2.2);
     if (game.phase === 'intro') run(1);
@@ -157,6 +160,25 @@ describe('runs', () => {
     again.startRun('flat');
     expect([again.sim.lives, again.sim.timeLeft, again.sim.pct]).toEqual([lives, timeLeft, pct]);
     expect(pct).toBeGreaterThan(0);
+  });
+  it('are over the moment they are lost, even if the page closes before the result', () => {
+    game.startRun('flat');
+    win();
+    game.startRun('flat');
+    run(2.2);
+    if (game.phase === 'intro') run(1);
+    game.sim.score = 500;
+    game.sim.status = 'lost';
+    game.sim.events.push({ t: 'lost', reason: 'lives' });
+    game.frame(1 / 60);
+    expect(game.phase).toBe('ending');
+    const { runs, top } = new Save().data;
+    expect(runs.flat).toBeUndefined();
+    expect(top.flat).toHaveLength(1);
+    expect(top.flat[0]!.score).toBeGreaterThan(1500);
+    run(3);
+    expect(game.phase).toBe('result');
+    expect(new Save().data.top.flat).toHaveLength(1);
   });
   it('need R twice to be thrown away, and still keep their points', () => {
     game.startRun('flat');

@@ -28,7 +28,7 @@ and it would cost determinism and size.
 ## D5. In a volume the cut is one sheet, not two halves (2026-12-25)
 In the flat game each half lives or dies alone. In a volume, half-finished sheets would leave L-shaped rooms that
 nobody can read on a flat screen. With whole sheets every room stays a box. It is also harsher, so cores have
-slower balls, faster walls and an extra life.
+slower balls and faster walls. They also had an extra life at first; since D25 lives are set by hand.
 
 ## D6. three.js with our own shaders and effects chain (2026-12-25)
 three.js gives cameras, matrices, instancing and context handling. Everything seen on screen is custom: the
@@ -106,8 +106,8 @@ were given a hold on growing walls in D27.
 
 ## D20. Score pays for nerve (2026-12-25)
 In the first draft, shaving thin slivers off the edge raised the multiplier safely and beat bold play. Now a capture
-pays more than in proportion to its size, small ones don't raise the multiplier, and the end bonuses are a share of the
-level's own score. A timid bot checks this: bold play has to earn more on average in every sector. *Considered:* a minimum
+pays more than in proportion to its size, small ones don't raise the multiplier, and the main end bonuses are a share of the
+level's own score (lives and seconds left add small fixed amounts). A timid bot checks this: bold play has to earn more on average in every sector. *Considered:* a minimum
 size for walls (it forbids a move that is sometimes needed).
 
 ## D21. The first level teaches by being played (2026-12-25)
@@ -128,13 +128,16 @@ touched. A touch shorter than 300 ms now builds in place, and the offset only gr
 
 ## D24. Quality rises only in menus (2026-12-25)
 Replaces how Auto moved in D8. It used to try higher settings during play and fall back, which showed as stutter every
-few seconds. Now play can only lower it, a setting that failed is not tried again, and the result is remembered. On the
+few seconds. Now play only lowers it, a setting that failed is off limits for a while (the limit fades slowly, in menus only), and the
+result is remembered. One exception: when lowering it doesn't help at all, something else holds the frame rate down, and it goes
+back to where it began. On the
 reference laptop, 95% of frames took about 17 ms or less in a 1080p window, in each of the five levels measured last. The
 3D picture is drawn at about 1400 × 790 there and scaled up. Single slow frames of 20 to 35 ms still happen.
 
 ## D25. Difficulty has a target for each sector (2026-12-25)
 A careless bot should win about 60 to 95% of the first sector's levels, then 40 to 75%, 20 to 60% and 12 to 50%. The
-balance run fails outside those bands, so a change to one rule can't quietly bend the whole campaign. Lives and clock are set
+balance run fails outside those bands, so a change to one rule can't quietly bend the whole campaign, as long as someone runs
+it: it is too slow for every push, so it isn't part of CI. Lives and clock are set
 by hand for each level, instead of following the number of balls. *Limits:* the bands describe a bot. What they mean for
 people is still to be found out (see the backlog).
 
@@ -144,7 +147,8 @@ level back with full lives, which made the list of best runs worthless. The run 
 game from them. It is fair to someone who was interrupted and useless to someone who wants to escape. *Considered:*
 restarting the level with the lives and time that were left (a phone call then costs all the ground already won) and
 storing the whole state (more to store, more to validate, and it breaks with every change of a field). The daily run may still be
-tried again, so the copied result says which try it was.
+tried again, so the copied result says which try it was. *Corrected the same day:* a lost run used to be removed only when the
+result showed, about a second later, and closing the page in that second brought it back. Now it ends at the moment it is lost.
 
 ## D27. A lit firewall slows the walls that cross it (2026-12-25)
 At first walls ignored firewalls, and measurements showed that players could too: careless bots won as often with them as
@@ -158,7 +162,7 @@ estimate of a person's pace, not a measurement (see the backlog).
 
 ## D29. The GitHub repo is called gridrise, the local folder stays jezzball3d (2026-12-25)
 The repo now carries the game's name, and so does its address on GitHub Pages. The old repo address redirects, but the old
-Pages address does not. That was accepted because the game had been out for a few hours and shared with nobody. Saved
+Pages address does not. That was accepted because the game had been public for only a few hours. Saved
 progress survives, since browsers keep it per host and not per path. The folder keeps its name because the tools around it
 (session history, shared notes) find the project by its path. *Considered:* renaming the folder too (it can be done, but it
 means moving that history by hand, for no gain to the game).

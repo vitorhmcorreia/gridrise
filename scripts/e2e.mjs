@@ -151,7 +151,7 @@ async function core() {
         const size = [game.sim.w, game.sim.h, game.sim.d][n];
         c[n] = (size * k) / 9;
         const got = view.pick(...view.project(c), n);
-        if (got) worst = Math.max(worst, Math.abs(got[n] + 0.5 - c[n]));
+        worst = Math.max(worst, got ? Math.abs(got[n] + 0.5 - c[n]) : 99);
       }
     return worst;
   });
