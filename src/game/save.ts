@@ -22,6 +22,8 @@ export interface SaveData {
   v: 1;
   levels: Record<string, LevelRecord>;
   best: { flat: number; flatLevel: number; volume: number; volumeLevel: number };
+  /** Best daily run, and the day it belongs to. */
+  daily: { day: number; score: number; level: number };
   hints: string[];
   settings: Settings;
 }
@@ -34,6 +36,7 @@ export function fresh(calm = false): SaveData {
     v: 1,
     levels: {},
     best: { flat: 0, flatLevel: 0, volume: 0, volumeLevel: 0 },
+    daily: { day: 0, score: 0, level: 0 },
     hints: [],
     settings: { music: 0.7, sfx: 0.8, quality: 'auto', shake: calm ? 0.2 : 1, flash: !calm, scan: true, openAll: false },
   };
@@ -57,7 +60,11 @@ export function parse(raw: string | null, calm = false): SaveData {
     s.sfx = unit(s.sfx, base.settings.sfx);
     s.shake = unit(s.shake, base.settings.shake);
     if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(s.quality)) s.quality = 'auto';
-    return { v: 1, levels, best: { ...base.best, ...d.best }, hints: Array.isArray(d.hints) ? d.hints.filter((h) => typeof h === 'string') : [], settings: s };
+    const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+    const best = { flat: count(d.best?.flat), flatLevel: count(d.best?.flatLevel), volume: count(d.best?.volume), volumeLevel: count(d.best?.volumeLevel) };
+    const daily = { day: count(d.daily?.day), score: count(d.daily?.score), level: count(d.daily?.level) };
+    for (const k of ['flash', 'scan', 'openAll'] as const) if (typeof s[k] !== 'boolean') s[k] = base.settings[k];
+    return { v: 1, levels, best, daily, hints: Array.isArray(d.hints) ? d.hints.filter((h) => typeof h === 'string') : [], settings: s };
   } catch {
     return base;
   }

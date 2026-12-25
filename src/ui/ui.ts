@@ -1,7 +1,7 @@
 import { Color, SRGBColorSpace } from 'three';
 import { MEDAL, medalCount, type Save, type Settings } from '../game/save';
 import { BALL_COLORS, PICKUP_COLORS, THEMES } from '../render/themes';
-import { SECTORS, type LevelDef } from '../sim/levels';
+import { SECTORS, type LevelDef, today } from '../sim/levels';
 import type { Sim } from '../sim/sim';
 import type { BallKind, LevelBonus, PickupKind } from '../sim/types';
 import { clock, fmt, h } from './dom';
@@ -9,7 +9,7 @@ import { BALL_INFO, HINTS, PICKUP_INFO } from './text';
 
 export interface UiActions {
   play(id: string): void;
-  endless(volume: boolean): void;
+  endless(kind: 'flat' | 'volume' | 'daily'): void;
   resume(): void;
   restart(): void;
   quit(): void;
@@ -34,7 +34,12 @@ export interface ResultInfo {
   medals: number;
   gained: number;
   best: boolean;
-  endless: false | 'flat' | 'volume';
+  endless: false | 'flat' | 'volume' | 'daily';
+  /** Name of the sector this win has just opened. */
+  opened: string | null;
+  /** Level reached in a run, and the day of a daily one. */
+  n: number;
+  day: number;
   hasNext: boolean;
 }
 
@@ -153,7 +158,7 @@ export class Ui {
 
   title(): void {
     this.setHud(false);
-    const { levels, best } = this.save.data;
+    const { levels, best, daily } = this.save.data;
     const started = Object.keys(levels).length > 0;
     const medals = Object.values(levels).reduce((a, l) => a + medalCount(l.medals), 0);
     this.show(
@@ -169,8 +174,9 @@ export class Ui {
           { class: 'menu' },
           this.btn(started ? 'Continue' : 'Play', () => this.act.play(this.save.next()), 'big', { 'data-first': true }),
           this.btn('Sectors', () => this.select()),
-          this.btn('Endless', () => this.act.endless(false), '', { 'data-note': best.flat ? `Best ${fmt(best.flat)}` : 'The 1992 rules' }),
-          this.btn('Endless core', () => this.act.endless(true), '', { 'data-note': best.volume ? `Best ${fmt(best.volume)}` : 'In three dimensions' }),
+          this.btn('Daily run', () => this.act.endless('daily'), '', { 'data-note': daily.day === today() ? `Today ${fmt(daily.score)}` : 'The same for everyone, today only' }),
+          this.btn('Endless', () => this.act.endless('flat'), '', { 'data-note': best.flat ? `Best ${fmt(best.flat)}` : 'The 1992 rules' }),
+          this.btn('Endless core', () => this.act.endless('volume'), '', { 'data-note': best.volume ? `Best ${fmt(best.volume)}` : 'In three dimensions' }),
           this.btn('How to play', () => this.how(() => this.title())),
           this.btn('Settings', () => this.settings(() => this.title())),
         ),
@@ -304,7 +310,7 @@ export class Ui {
     );
   }
 
-  intro(level: LevelDef, opts: { hint: string | null; endless: boolean; wait: boolean }): void {
+  intro(level: LevelDef, opts: { hint: string | null; endless: ResultInfo['endless']; wait: boolean }): void {
     this.setHud(true);
     const kinds = [...new Set(level.balls)];
     const hint = opts.hint ? HINTS[opts.hint]?.(this.touch) : null;
@@ -314,7 +320,7 @@ export class Ui {
       h(
         'div',
         { class: 'card', onclick: () => this.act.begin() },
-        h('small', {}, opts.endless ? (level.d > 1 ? 'Endless core' : 'Endless') : `Sector ${level.id.replace('-', '.')}`),
+        h('small', {}, opts.endless ? { flat: 'Endless', volume: 'Endless core', daily: 'Daily run' }[opts.endless] : `Sector ${level.id.replace('-', '.')}`),
         h('h2', {}, level.name),
         h('div', { class: 'roster' }, ...kinds.map((k) => h('span', {}, ballIcon(k), `${level.balls.filter((b) => b === k).length} ${BALL_INFO[k][0]}`))),
         !!hint && h('div', { class: 'hint' }, h('b', {}, hint[0]), h('p', {}, hint[1])),
@@ -353,7 +359,9 @@ export class Ui {
     const list = h('dl', { class: 'tally' }, ...rows.map(([k]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, '0'))));
     const names = [['Clear', 'level finished'], ['Flawless', 'no broken walls'], ['Overload', '85% or more']];
     const medals = h('div', { class: 'medals' }, ...names.map(([n, d]) => h('div', { class: 'medal' }, h('i'), h('b', {}, n), h('small', {}, d))));
-    const title = r.won ? (r.endless ? `${r.level.name} clear` : 'City raised') : r.endless ? 'Run over' : r.reason === 'time' ? 'Out of time' : 'Grid lost';
+    const all = this.save.data.levels;
+    const finale = r.won && !r.endless && !r.hasNext;
+    const title = finale ? 'The city is yours' : r.won ? (r.endless ? `${r.level.name} clear` : 'City raised') : r.endless ? 'Run over' : r.reason === 'time' ? 'Out of time' : 'Grid lost';
     this.show(
       'result',
       () => this.act.quit(),
@@ -363,6 +371,8 @@ export class Ui {
         h('small', {}, r.level.name),
         h('h2', {}, title),
         !r.won && h('p', {}, `You raised ${(r.pct * 100).toFixed(0)}% of 75%.`),
+        finale && h('p', {}, `Every sector is lit. You hold ${Object.values(all).reduce((a, l) => a + medalCount(l.medals), 0)} of 72 medals and ${fmt(Object.values(all).reduce((a, l) => a + l.score, 0))} points across the campaign.`),
+        r.opened && h('p', { class: 'opened' }, `${r.opened} is open`),
         rows.length > 0 && list,
         h('div', { class: 'sum' }, h('span', {}, 'Score'), total, r.best && r.score > 0 ? h('em', {}, 'New best') : ''),
         r.won && !r.endless && medals,
@@ -371,6 +381,7 @@ export class Ui {
           { class: 'menu line' },
           r.won && r.hasNext ? this.btn('Next', () => this.act.next(), 'big', { 'data-first': true }) : this.btn(r.endless ? 'New run' : r.won ? 'Play again' : 'Try again', () => this.act.restart(), 'big', { 'data-first': true }),
           r.won && r.hasNext && !r.endless && this.btn('Replay', () => this.act.restart()),
+          r.endless === 'daily' && !r.won && this.share(r),
           this.btn(r.endless ? 'Quit' : 'Sectors', () => (r.endless ? this.act.quit() : (this.act.quit(), this.select()))),
         ),
       ),
@@ -415,6 +426,18 @@ export class Ui {
       run();
     };
     if (r.won) setTimeout(line, 450);
+  }
+
+  /** Copies the result of a daily run, to compare with a friend. */
+  private share(r: ResultInfo): HTMLElement {
+    const day = String(r.day).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3');
+    const b = this.btn('Copy result', () => {
+      const text = `GRIDRISE daily ${day}: level ${r.n}, ${fmt(r.score)} points\n${location.origin}${location.pathname}`;
+      const said = (t: string) => (b.textContent = t);
+      if (!navigator.clipboard) return void said('Copying is blocked');
+      navigator.clipboard.writeText(text).then(() => said('Copied'), () => said('Copying is blocked'));
+    });
+    return b;
   }
 
   // ------------------------------------------------------------------- HUD

@@ -2,7 +2,7 @@ import { Audio } from '../audio/engine';
 import { Input } from '../input/input';
 import type { AimState, View } from '../render/view';
 import { Bot, PERFECT } from '../sim/bot';
-import { endlessLevel, levelById, LEVELS, sectorOf, type LevelDef, type ThemeId } from '../sim/levels';
+import { dailyLevel, endlessLevel, levelById, LEVELS, SECTORS, sectorOf, today, type LevelDef, type ThemeId } from '../sim/levels';
 import { Sim, STEP } from '../sim/sim';
 import type { Axis, SimEvent } from '../sim/types';
 import { PICKUP_INFO } from '../ui/text';
@@ -12,12 +12,14 @@ import { fresh, MEDAL, type Save, type Settings } from './save';
 
 type Phase = 'attract' | 'intro' | 'play' | 'paused' | 'ending' | 'result';
 interface Run {
-  kind: 'level' | 'flat' | 'volume';
+  kind: 'level' | 'flat' | 'volume' | 'daily';
   n: number;
+  /** For a daily run, the day. */
   seed: number;
   /** Score brought in from earlier endless levels. */
   score: number;
 }
+type RunKind = Exclude<Run['kind'], 'level'>;
 const THEME_ORDER: ThemeId[] = ['sunset', 'harbor', 'mainframe', 'horizon'];
 
 /** Ties simulation, view, sound and interface together. It holds the only game state machine. */
@@ -46,7 +48,7 @@ export class Game {
   constructor(readonly view: View, readonly save: Save, root: HTMLElement) {
     this.ui = new Ui(root, save, {
       play: (id) => this.start({ kind: 'level', n: 1, seed: 1, score: 0 }, levelById(id)!),
-      endless: (volume) => this.startEndless(volume),
+      endless: (kind) => this.startRun(kind),
       resume: () => this.resume(),
       restart: () => this.restart(),
       quit: () => this.toTitle(),
@@ -125,18 +127,18 @@ export class Game {
     this.audio.intensity = 0;
   }
 
-  startEndless(volume: boolean): void {
-    this.begun(volume ? 'volume' : 'flat', 1, (Math.random() * 2 ** 31) | 0, 0);
+  startRun(kind: RunKind): void {
+    this.begun(kind, 1, kind === 'daily' ? today() : (Math.random() * 2 ** 31) | 0, 0);
   }
-  private begun(kind: 'flat' | 'volume', n: number, seed: number, score: number): void {
-    this.start({ kind, n, seed, score }, endlessLevel(n, kind === 'volume', seed));
+  private begun(kind: RunKind, n: number, seed: number, score: number): void {
+    this.start({ kind, n, seed, score }, kind === 'daily' ? dailyLevel(n, seed) : endlessLevel(n, kind === 'volume', seed));
   }
 
   start(run: Run, level: LevelDef): void {
     this.run = run;
     this.level = level;
     this.bot = null;
-    const theme = run.kind === 'level' ? sectorOf(level.id).theme : THEME_ORDER[Math.floor((run.n - 1) / 3) % 4]!;
+    const theme = run.kind === 'level' ? sectorOf(level.id).theme : THEME_ORDER[(Math.floor((run.n - 1) / 3) + (run.kind === 'daily' ? run.seed : 0)) % 4]!;
     this.sim = new Sim(level);
     this.view.load(this.sim, theme);
     this.view.setShot('play');
@@ -157,7 +159,7 @@ export class Game {
     this.wait = !!hint;
     this.ui.touch = this.input.touch;
     this.ui.startHud(level, this.sim, run.score);
-    this.ui.intro(level, { hint, endless: run.kind !== 'level', wait: this.wait });
+    this.ui.intro(level, { hint, endless: run.kind === 'level' ? false : run.kind, wait: this.wait });
   }
 
   private begin(): void {
@@ -191,7 +193,7 @@ export class Game {
   private restart(): void {
     if (this.phase === 'attract') return;
     if (this.run.kind === 'level') this.start(this.run, this.level);
-    else this.startEndless(this.run.kind === 'volume');
+    else this.startRun(this.run.kind);
   }
   private next(): void {
     if (this.run.kind !== 'level') {
@@ -377,8 +379,19 @@ export class Game {
     const medals = won ? MEDAL.clear | (sim.hits === 0 ? MEDAL.flawless : 0) | (pct >= 0.85 ? MEDAL.overload : 0) : 0;
     let best = false;
     let gained = 0;
+    let opened: string | null = null;
     if (run.kind === 'level') {
+      const next = SECTORS[SECTORS.indexOf(sectorOf(level.id)) + 1];
+      const first = won && !this.save.data.levels[level.id];
       if (won) ({ best, gained } = this.save.record(level.id, { score, pct, medals }));
+      if (first && next && next.levels[0]!.id === LEVELS[LEVELS.indexOf(level) + 1]?.id) opened = next.name;
+    } else if (run.kind === 'daily') {
+      const old = this.save.data.daily;
+      const was = old.day === run.seed ? old : { score: 0, level: 0 };
+      best = score > was.score;
+      this.save.data.daily = { day: run.seed, score: Math.max(score, was.score), level: Math.max(was.level, run.n) };
+      this.save.write();
+      run.score = score;
     } else {
       const b = this.save.data.best;
       const key = run.kind;
@@ -402,6 +415,9 @@ export class Game {
         gained,
         best: best && (!won || run.kind === 'level'),
         endless: run.kind === 'level' ? false : run.kind,
+        opened,
+        n: run.n,
+        day: run.kind === 'daily' ? run.seed : 0,
         hasNext: run.kind !== 'level' || level.id !== LEVELS[LEVELS.length - 1]!.id,
       },
       (i) => this.audio.engine?.tally(i),

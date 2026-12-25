@@ -1,3 +1,4 @@
+import { Rng } from '../core/rng';
 import type { BallKind, LevelConfig, PickupKind } from './types';
 
 export type ThemeId = 'sunset' | 'harbor' | 'mainframe' | 'horizon';
@@ -135,4 +136,47 @@ export function endlessLevel(n: number, volume: boolean, seed: number): LevelDef
     lives: balls.length,
     seed: (seed + n * 7919) >>> 0,
   };
+}
+
+/** Block layouts for the daily run, each mirrored so that no side is favoured. */
+const LAYOUTS: NonNullable<LevelConfig['blocks']>[] = [
+  [],
+  [],
+  [[15, 7, 2, 6]],
+  [[8, 9, 5, 2], [19, 9, 5, 2]],
+  [[9, 0, 2, 6], [21, 14, 2, 6]],
+  [[7, 5, 2, 2], [23, 5, 2, 2], [7, 13, 2, 2], [23, 13, 2, 2]],
+  [[0, 9, 6, 2], [26, 9, 6, 2]],
+];
+
+/** 2026-12-25 becomes 20261225. The day is the player's own, so it changes at their midnight. */
+export const today = (d = new Date()): number => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+
+/** The daily run: every player gets the same levels on the same day, mixing everything there is. */
+export function dailyLevel(n: number, day: number): LevelDef {
+  const rng = new Rng((day * 31 + n * 7919) >>> 0);
+  const pool: BallKind[] = ['ion', 'surge', 'flicker', 'heavy', 'hunter', 'splitter'];
+  const count = Math.min(12, n + 1);
+  // At least a third are plain ions; more than a few heavies would leave no room to cut.
+  const balls: BallKind[] = [];
+  for (let i = 0; i < count; i++) {
+    const k = i % 3 === 0 ? 'ion' : rng.pick(pool);
+    balls.push(k === 'heavy' && balls.filter((b) => b === 'heavy').length >= 2 ? 'ion' : k);
+  }
+  const kinds: PickupKind[] = ['freeze', 'overclock', 'shield', 'data', ...(n % 3 === 0 ? (['life'] as const) : [])];
+  const layout = n < 2 ? [] : rng.pick(LAYOUTS);
+  const out: LevelDef = {
+    ...FLAT,
+    id: `d${n}`,
+    name: `Level ${n}`,
+    balls,
+    speed: Math.min(7.6, 6 + n * 0.2),
+    build: 17,
+    time: 50 + count * 11,
+    lives: Math.min(6, count + 1),
+    seed: rng.int(2 ** 31),
+    pickups: kinds,
+  };
+  if (layout.length) out.blocks = layout;
+  return out;
 }

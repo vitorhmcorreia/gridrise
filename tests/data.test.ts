@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SONGS } from '../src/audio/songs';
 import { fresh, medalCount, parse } from '../src/game/save';
 import { Governor } from '../src/render/quality';
-import { endlessLevel, LEVELS, levelById, SECTORS } from '../src/sim/levels';
+import { dailyLevel, endlessLevel, LEVELS, levelById, SECTORS, today } from '../src/sim/levels';
 import { Sim } from '../src/sim/sim';
 import { HINTS } from '../src/ui/text';
 
@@ -35,9 +35,21 @@ describe('levels', () => {
   });
 });
 
+describe('daily run', () => {
+  it('is the same for everyone on one day, and different the next', () => {
+    const day = today(new Date(2026, 11, 25));
+    expect(day).toBe(20261225);
+    expect(dailyLevel(3, day)).toEqual(dailyLevel(3, day));
+    expect(dailyLevel(3, day)).not.toEqual(dailyLevel(3, day + 1));
+  });
+  it('can always be set up, for a year of days and far into a run', () => {
+    for (let d = 0; d < 366; d++) for (const n of [1, 2, 5, 9, 30]) expect(() => new Sim(dailyLevel(n, today(new Date(2026, 0, 1 + d))))).not.toThrow();
+  });
+});
+
 describe('save', () => {
   it('survives anything that can be in storage', () => {
-    for (const raw of [null, '', '{', 'null', '[]', '42', '{"v":2}', '{"v":1,"levels":null,"settings":null,"best":null,"hints":7}', '{"v":1,"levels":{"1-1":{"score":"x"}},"settings":{"quality":"warp","music":9}}'])
+    for (const raw of [null, '', '{', 'null', '[]', '42', '{"v":2}', '{"v":1,"best":{"flat":"9"},"daily":[],"settings":{"flash":"no"}}', '{"v":1,"levels":null,"settings":null,"best":null,"hints":7}', '{"v":1,"levels":{"1-1":{"score":"x"}},"settings":{"quality":"warp","music":9}}'])
       expect(parse(raw), String(raw)).toEqual(fresh());
   });
   it('keeps valid progress and drops levels that no longer exist', () => {
