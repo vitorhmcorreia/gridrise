@@ -104,7 +104,8 @@ corner. The speed limit, step length and cell size together keep a ball from cro
 of balls and the multiplier. Captures under 6% leave the multiplier alone. At the end, ground from 5 points above the
 goal and a quick finish each add a part of the level's own score. Lives left and seconds left add small fixed amounts.
 
-**Kinds of play.** Campaign levels are written by hand (`SECTORS`). `endlessLevel()` follows the 1992 rules.
+**Kinds of play.** Campaign levels are written by hand (`SECTORS`). `endlessLevel()` follows the 1992 rules
+up to 10 balls (5 in a core). After that balls and walls get faster and lives scarcer.
 `dailyLevel()` mixes balls, pickups and obstacles from a seed made of the date, so it is the same for everyone.
 
 **Determinism.** The same level, seed and inputs always give the same game: a fixed step, a seeded generator
@@ -197,7 +198,7 @@ default, so a damaged save can never stop the game from starting.
 | Command | What it does |
 | --- | --- |
 | `npm test` | Rules, game flow, framing, saves, levels and songs. A few seconds |
-| `npm run balance` | Bots play every level: perfect, careful, careless and timid. Prints a table, and fails if a sector leaves its difficulty band or timid play pays better. Not part of CI (two minutes on eight cores), so run it after changing rules or levels |
+| `npm run balance` | Bots play every level: perfect, careful, careless and timid. Prints a table, and fails if a sector leaves its difficulty band, timid play pays better or late endless levels are lost to the clock. Not part of CI (two minutes on eight cores), so run it after changing rules or levels |
 | `npm run e2e` | Builds, then plays with real mouse, keys and touch, and a simulated gamepad, in Chromium |
 | `node scripts/firefox.mjs` | Smoke test in Firefox (needs a screen, or `xvfb-run`) |
 | `node scripts/perf.mjs` | Through `shot.mjs`: GPU, CPU and frame times for chosen levels and quality |

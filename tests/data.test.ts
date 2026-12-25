@@ -33,6 +33,17 @@ describe('levels', () => {
   it('endless levels fit their balls however far a run goes', () => {
     for (const volume of [false, true]) for (const n of [1, 10, 40, 200]) expect(() => new Sim(endlessLevel(n, volume, n))).not.toThrow();
   });
+  it('endless levels never get easier, and walls keep up with the balls', () => {
+    for (const volume of [false, true])
+      for (let n = 2; n <= 60; n++) {
+        const was = endlessLevel(n - 1, volume, 1);
+        const now = endlessLevel(n, volume, 1);
+        expect(now.balls.length).toBeGreaterThanOrEqual(was.balls.length);
+        expect(now.speed).toBeGreaterThanOrEqual(was.speed);
+        // Once no more balls are added, slow walls would leave nothing to do but wait.
+        if (now.balls.length === (volume ? 5 : 10)) expect(now.build / now.speed).toBeGreaterThan(volume ? 3.4 : 2.4);
+      }
+  });
 });
 
 describe('daily run', () => {

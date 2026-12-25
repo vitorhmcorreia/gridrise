@@ -34,7 +34,7 @@ enough of it, usually 75%, before the clock or your lives run out.
 - **Six kinds of ball:** one speeds up, one vanishes, one hunts your walls, one splits in two.
 - **Core breaches:** the same rules inside a 3D volume, where a cut is a whole plane. Point at a room to cut it.
 - **Daily run:** everything mixed, the same levels for everyone, new each day.
-- **Endless:** the 1992 rules, one more ball each level. Also in three dimensions. Leave whenever you like: a run
+- **Endless:** the 1992 rules, one more ball each level, then more speed. Also in three dimensions. Leave whenever you like: a run
   continues from the exact moment you left it.
 - **Pickups:** freeze, overclock, shield, life and data. Capture the ground under them to take them.
 - **Quality that adapts** to your machine, aiming for 60 frames per second. Game speed, shake, flashes and

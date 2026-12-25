@@ -166,3 +166,13 @@ Pages address does not. That was accepted because the game had been public for o
 progress survives, since browsers keep it per host and not per path. The folder keeps its name because the tools around it
 (session history, shared notes) find the project by its path. *Considered:* renaming the folder too (it can be done, but it
 means moving that history by hand, for no gain to the game).
+
+## D30. Late endless levels get faster, not fuller (2026-12-25)
+Endless added balls up to 12 (7 in cores) and then sped up only the balls. Careful bots spent 87 to 99% of a late level
+waiting for a safe gap, and mostly lost to the clock. Now the number stops at 10 (5 in cores), and walls speed up with the
+balls: as much on a board, twice as much in a core, where a wall is a whole sheet. Careful bots now win flat levels 14, 20 and 28
+in 8, 3 and 3 of 8 games and lose mostly to the balls. Core levels take them about 20 seconds, where levels 12 and 16 used to take minutes.
+The balance run fails if the clock beats careful play more than once in four games, or if the perfect bot loses.
+*Limits:* these are bots. The careful one wins nearly every late core, the careless one none. A run saved in the middle of
+a level that changed starts that level over. *Considered:* a longer clock (more waiting), a shorter one (the same loss,
+sooner), and faster walls with 12 balls (no more losses to the clock, but flat levels took 1.5 to 3.5 times as long).

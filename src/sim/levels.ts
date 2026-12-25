@@ -124,21 +124,24 @@ export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) =
 export const sectorOf = (id: string): SectorDef => SECTORS.find((s) => s.levels.some((l) => l.id === id)) ?? SECTORS[0]!;
 
 /**
- * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras. More than a
- * dozen balls only makes a level slow, so from there on they get faster and lives get scarcer instead.
- * A cube fills up much faster than a board, so there a ball is added every second level.
+ * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras. A cube fills up
+ * much faster than a board, so there a ball is added every second level. A crowded arena leaves no safe
+ * gaps, and waiting for one is dull, so the number of balls stops early. From there on everything gets
+ * faster, walls included, and lives get scarcer. Walls that stayed slow would close the gaps again. A
+ * wall in a cube has a whole sheet to fill, so it gains twice as much.
  */
 export function endlessLevel(n: number, volume: boolean, seed: number): LevelDef {
   const want = volume ? 2 + Math.floor((n - 1) / 2) : n + 1;
-  const count = Math.min(volume ? 7 : 12, want);
-  const beyond = Math.max(0, want - count);
+  const count = Math.min(volume ? 5 : 10, want);
+  const beyond = want - count;
+  const rush = Math.min(0.7, beyond * 0.05);
   return {
     ...(volume ? CUBE : FLAT),
     id: `${volume ? 'v' : 'e'}${n}`,
     name: `Level ${n}`,
     balls: times('ion', count),
-    speed: (volume ? Math.min(6, 4.5 + n * 0.1) : 7) * Math.min(1.7, 1 + beyond * 0.05),
-    build: volume ? 20 : 17,
+    speed: (volume ? Math.min(6, 4.5 + n * 0.1) : 7) * (1 + rush),
+    build: volume ? 20 * (1 + rush * 2) : 17 * (1 + rush),
     time: 50 + count * (volume ? 26 : 15),
     lives: Math.max(3, count - beyond),
     seed: (seed + n * 7919) >>> 0,
