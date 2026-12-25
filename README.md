@@ -41,8 +41,12 @@ enough of it, usually 75%, before the clock or your lives run out.
 
 | | |
 | --- | --- |
-| ![A 3D core in the harbor sector](docs/img/core.jpg) | ![The black hole sector with many balls](docs/img/horizon.jpg) |
-| ![Results after a level](docs/img/result.jpg) | ![The board turned for an upright phone](docs/img/phone.jpg) |
+| ![A 3D core in the harbor sector](docs/img/core.jpg) | ![A gravity well in the black hole sector](docs/img/horizon.jpg) |
+| ![Firewalls in the mainframe sector](docs/img/mainframe.jpg) | ![Results after a level, with the finished city](docs/img/result.jpg) |
+
+On an upright phone the board turns to fill the screen:
+
+<img src="docs/img/phone.jpg" width="260" alt="The game on an upright phone">
 
 ## Run it yourself
 
