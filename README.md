@@ -5,7 +5,7 @@ entirely in code. It runs in the browser, on desktop and phones.
 
 **[Play it here](https://vitorhmcorreia.github.io/jezzball3d/)**, sound on.
 
-![A sunset-coloured grid with a neon city rising on the captured side](docs/img/play.png)
+![A sunset-coloured grid with a neon city rising on the captured side](docs/img/play.jpg)
 
 ## How to play
 
@@ -36,8 +36,8 @@ before the clock or your lives run out.
 
 | | |
 | --- | --- |
-| ![A 3D core in the harbor sector](docs/img/core.png) | ![The black hole sector with many balls](docs/img/horizon.png) |
-| ![Results after a level](docs/img/result.png) | ![The board turned for an upright phone](docs/img/phone.png) |
+| ![A 3D core in the harbor sector](docs/img/core.jpg) | ![The black hole sector with many balls](docs/img/horizon.jpg) |
+| ![Results after a level](docs/img/result.jpg) | ![The board turned for an upright phone](docs/img/phone.jpg) |
 
 ## Run it yourself
 
