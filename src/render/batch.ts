@@ -133,9 +133,12 @@ export class Lines {
     this.a.iCol!.setXYZW(i, col.r, col.g, col.b, alpha);
     this.a.iW!.setXY(i, width, dash);
   }
-  box(lo: readonly number[], hi: readonly number[], col: Color, alpha: number, width: number): void {
+  /** Edges of a box. With `eye`, the three that meet at the corner nearest the viewer are faint. */
+  box(lo: readonly number[], hi: readonly number[], col: Color, alpha: number, width: number, eye?: readonly number[]): void {
     const p = (k: number) => [k & 1 ? hi[0]! : lo[0]!, k & 2 ? hi[1]! : lo[1]!, k & 4 ? hi[2]! : lo[2]!];
-    for (let k = 0; k < 8; k++) for (const b of [1, 2, 4]) if (!(k & b)) this.add(p(k), p(k | b), col, alpha, width);
+    let near = -1;
+    if (eye) near = [0, 1, 2].reduce((n, a) => n | (eye[a]! > (lo[a]! + hi[a]!) / 2 ? 1 << a : 0), 0);
+    for (let k = 0; k < 8; k++) for (const b of [1, 2, 4]) if (!(k & b)) this.add(p(k), p(k | b), col, k === near || (k | b) === near ? alpha * 0.22 : alpha, width);
   }
   end(): void {
     flush(this.mesh.geometry, this.a, this.n);

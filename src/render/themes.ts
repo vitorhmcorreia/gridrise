@@ -24,17 +24,17 @@ export const THEMES: Record<ThemeId, Theme> = {
   sunset: {
     id: 'sunset',
     skyTop: c('#07021c'),
-    skyMid: c('#3a0a5e'),
-    skyLow: c('#ff3d81'),
+    skyMid: c('#43107a'),
+    skyLow: c('#ff2f7d'),
     sunHot: c('#ffe35c'),
     sunCool: c('#ff2079'),
     grid: c('#7a3cff'),
-    floor: c('#0a0520'),
+    floor: c('#0b0626'),
     rim: c('#ff3d9a'),
     wall: c('#ff5fb0'),
     building: c('#1a0c3a'),
     windows: [c('#ffb347'), c('#ff4fa3'), c('#6fe3ff')],
-    fog: c('#4a0d5c'),
+    fog: c('#5a1078'),
   },
   harbor: {
     id: 'harbor',
@@ -93,7 +93,7 @@ export const BALL_COLORS: Record<BallKind, Color> = {
   surge: c('#ffe04a'),
   flicker: c('#b48cff'),
   heavy: c('#ff8a2b'),
-  hunter: c('#ff1f6b'),
+  hunter: c('#ff4df3'),
   splitter: c('#5dff7a'),
 };
 export const PICKUP_COLORS: Record<PickupKind, Color> = {

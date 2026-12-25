@@ -82,7 +82,17 @@ export class Engine {
     this.tone.type = 'lowpass';
     this.tone.frequency.value = 19000;
     this.tone.Q.value = 0.6;
-    this.tone.connect(this.music);
+    // Carve the low mids and open the top: measured against the spectrum of the finished mix.
+    const mud = ctx.createBiquadFilter();
+    mud.type = 'peaking';
+    mud.frequency.value = 210;
+    mud.Q.value = 0.8;
+    mud.gain.value = -4.5;
+    const air = ctx.createBiquadFilter();
+    air.type = 'highshelf';
+    air.frequency.value = 2600;
+    air.gain.value = 5.5;
+    this.tone.connect(mud).connect(air).connect(this.music);
     this.duck = g(1, this.tone);
 
     const send = (buffer: AudioBuffer, level: number, to: AudioNode) => {
@@ -268,7 +278,7 @@ export class Engine {
     this.hiss(t, dur + 0.02, this.filt('highpass', 7800, 0.8, this.env(t, 0.13 * v, 0.001, dur, this.panned(0.22, this.duck))));
   }
   private crash(t: number): void {
-    const g = this.env(t, 0.13, 0.002, 1.5, this.duck);
+    const g = this.env(t, 0.17, 0.002, 1.6, this.duck);
     g.connect(this.reverb);
     this.hiss(t, 1.4, this.filt('highpass', 5200, 0.4, g));
   }
@@ -281,7 +291,7 @@ export class Engine {
   private bass(t: number, f: number, dur: number, v: number): void {
     const g = this.env(t, 0.42 * v, 0.004, dur * 1.25, this.bassBus);
     const lp = this.filt('lowpass', 300, 5, g);
-    lp.frequency.setValueAtTime(Math.min(2600, (900 + this.intensity * 260) * this.song.bright), t);
+    lp.frequency.setValueAtTime(Math.min(3400, (1050 + this.intensity * 420) * this.song.bright), t);
     lp.frequency.exponentialRampToValueAtTime(170, t + dur);
     const end = t + dur * 1.3;
     this.osc('sawtooth', f * 2, t, end, lp, -7);
@@ -294,11 +304,11 @@ export class Engine {
     g.gain.linearRampToValueAtTime(v, t + 0.35);
     g.gain.setValueAtTime(v, t + dur - 0.1);
     g.gain.linearRampToValueAtTime(0, t + dur + 0.6);
-    const p = this.panned((i % 2 ? 1 : -1) * 0.5, this.duck);
+    const p = this.panned((i % 2 ? 1 : -1) * 0.38, this.duck);
     g.connect(p);
     g.connect(this.reverb);
     const lp = this.filt('lowpass', 700, 0.8, g);
-    const top = (1000 + this.intensity * 420) * this.song.bright;
+    const top = (1500 + this.intensity * 520) * this.song.bright;
     lp.frequency.setValueAtTime(top * 0.5, t);
     lp.frequency.linearRampToValueAtTime(top, t + dur * 0.6);
     lp.frequency.linearRampToValueAtTime(top * 0.6, t + dur + 0.6);
@@ -365,7 +375,7 @@ export class Engine {
     const n = notes[Math.min(notes.length - 1, Math.floor(height * notes.length))]! + oct;
     const p = this.panned(pan * 0.8, this.sfx);
     const heavy = kind === 'heavy';
-    const g = this.env(t, heavy ? 0.4 : 0.085, 0.002, heavy ? 0.28 : 0.13, p);
+    const g = this.env(t, heavy ? 0.42 : 0.14, 0.002, heavy ? 0.28 : 0.13, p);
     if (!heavy) {
       const wet = this.ctx.createGain();
       wet.gain.value = 0.35;
@@ -450,14 +460,14 @@ export class Engine {
     const n = this.chordNow;
     [0, 2, 1].forEach((k, i) => {
       const at = t + i * 0.07;
-      const g = this.env(at, 0.13, 0.002, 0.3, this.sfx);
+      const g = this.env(at, 0.2, 0.002, 0.34, this.sfx);
       g.connect(this.echo);
       this.osc('sine', hz(n[k]! + 24), at, at + 0.34, g);
     });
   }
   near(): void {
     const t = this.ctx.currentTime;
-    const f = this.filt('bandpass', 900, 5, this.env(t, 0.5, 0.05, 0.22, this.sfx));
+    const f = this.filt('bandpass', 900, 5, this.env(t, 1.1, 0.05, 0.22, this.sfx));
     f.frequency.setValueAtTime(700, t);
     f.frequency.exponentialRampToValueAtTime(6500, t + 0.24);
     this.hiss(t, 0.3, f);
@@ -511,7 +521,7 @@ export class Engine {
     const n = this.chordNow;
     for (let i = 0; i < 14; i++) {
       const at = t + 0.12 + i * 0.062;
-      const g = this.env(at, 0.11, 0.002, 0.4, this.panned(Math.sin(i) * 0.7, this.sfx));
+      const g = this.env(at, 0.26, 0.002, 0.45, this.panned(Math.sin(i) * 0.7, this.sfx));
       g.connect(this.reverb);
       g.connect(this.echo);
       this.osc('sawtooth', hz(n[i % 3]! + 12 * Math.floor(i / 3)), at, at + 0.42, this.filt('lowpass', 3800, 2, g));
@@ -530,7 +540,7 @@ export class Engine {
   }
   deny(): void {
     const t = this.ctx.currentTime;
-    for (const k of [0, 0.075]) this.osc('square', 128, t + k, t + k + 0.05, this.filt('lowpass', 900, 1, this.env(t + k, 0.13, 0.002, 0.045, this.sfx)));
+    for (const k of [0, 0.075]) this.osc('square', 128, t + k, t + k + 0.05, this.filt('lowpass', 900, 1, this.env(t + k, 0.24, 0.002, 0.05, this.sfx)));
   }
   warn(): void {
     const t = this.ctx.currentTime;

@@ -10,9 +10,14 @@ export interface BotOptions {
   delay: number;
   /** Smallest gain (fraction of the arena) worth taking; falls as the bot waits. */
   greed: number;
+  /** Extra futures each cut must survive, with late and misplaced clicks. 0 trusts the first. */
+  margin?: number;
 }
 export const PERFECT: BotOptions = { tries: 36, jitter: 0, delay: 0, greed: 0.12 };
 export const HUMAN: BotOptions = { tries: 14, jitter: 0.8, delay: 0.22, greed: 0.1 };
+
+/** Someone who has played a while: human hands, but only takes cuts with room for error. */
+export const CAREFUL: BotOptions = { tries: 14, jitter: 0.7, delay: 0.2, greed: 0.1, margin: 3 };
 
 export interface Aim {
   normal: Axis;
@@ -50,9 +55,27 @@ export class Bot {
       while (s.cut && s.status === 'play' && guard++ < 260) s.step(STEP * 2);
       if (s.hits > hits || s.status === 'lost' || s.shield < sim.shield) continue;
       const value = s.pct - sim.pct + 0.06 * Math.max(0, s.regions - sim.regions) + (s.status === 'won' ? 0.2 : 0);
-      if (!best || value > best.value) best = { normal, x, y, z, value };
+      if (best && value <= best.value) continue;
+      if (this.opt.margin && !this.robust(sim, normal, x, y, z)) continue;
+      best = { normal, x, y, z, value };
     }
     return best;
+  }
+
+  /** Would the cut also survive being made a little late, or a cell off? */
+  private robust(sim: Sim, normal: Axis, x: number, y: number, z: number): boolean {
+    for (let k = 0; k < this.opt.margin!; k++) {
+      const s = sim.clone();
+      const late = this.opt.delay * (0.5 + k * 0.5);
+      for (let t = 0; t < late; t += STEP * 2) s.step(STEP * 2);
+      const q = [x, y, z].map((v, a) => Math.max(0, Math.min(s.dim(a as Axis) - 1, v + ((k + a) % 3) - 1))) as [number, number, number];
+      if (s.startCut(normal, ...q)) return false;
+      const { hits } = s;
+      let guard = 0;
+      while (s.cut && s.status === 'play' && guard++ < 260) s.step(STEP * 2);
+      if (s.hits > hits) return false;
+    }
+    return true;
   }
 
   /** Call regularly. Returns the cut to make now, if any. */

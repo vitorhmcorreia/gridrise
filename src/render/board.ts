@@ -146,22 +146,29 @@ export class Board {
             vL = vec3((position.xy+.5)*s, p.z); vB = vec2(iH.w, fract(iH.w*13.7)); vT = uTime-iH.z; vP2 = p.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`.replace('varying float vT;', 'varying float vT; varying vec2 vP2;'),
         fragmentShader: /* glsl */ `${NOISE}
           uniform sampler2D uField; uniform vec2 uSize; uniform vec3 uBase, uRim, uFog; uniform vec3 uWin[3]; uniform float uTime, uBeat, uLift; varying vec3 vL, vN, vS; varying vec2 vB, vP2; varying float vT;
-          void main(){ vec3 col; vec3 light = texture2D(uField, vP2/uSize).rgb; float fresh = exp(-max(vT,0.)*1.6);
+          void main(){ vec3 col; vec3 light = texture2D(uField, vP2/uSize).rgb; float fresh = exp(-max(vT,0.)*3.2);
             if(vN.z > .5){ vec2 q = min(vL.xy, vS.xy-vL.xy); float e = min(q.x,q.y); float w = fwidth(e); float rim = 1.-smoothstep(.035, .035+w*1.3, abs(e-.05));
-              col = uBase*(.55 + .5*vB.y + vS.z*.12); vec2 r = vL.xy*3.; float vent = step(.72, hash21(floor(r)+vB.x*50.))*step(.2,min(fract(r.x),fract(r.y)))*step(.3,vS.x-.9);
-              col += uBase*vent*1.4; col += mix(uRim, uWin[int(vB.x*2.99)], .55)*rim*(.34+.25*uBeat*step(.6,vB.y)+fresh*2.2); }
+              col = uBase*(.55 + .5*vB.y + vS.z*.12); vec3 tint = mix(uRim, uWin[int(vB.x*2.99)], .7); vec2 c = vL.xy - vS.xy*.5; float small = min(vS.x,vS.y); float kind = fract(vB.y*9.7); col *= .75;
+              vec2 m = abs(c) - (vS.xy*.5 - .26); float deck = step(max(m.x,m.y), 0.);
+              if(kind < .2 && small > 1.5){ float r = length(c); float w2 = fwidth(r); col += tint*(1.-smoothstep(.04,.04+w2,abs(r-.58)))*1.1; vec2 q2 = abs(c); float H = max(step(q2.y,.28)*step(abs(q2.x-.17),.045), step(q2.y,.045)*step(q2.x,.17)); col += tint*H*1.1; }
+              else if(kind < .48){ vec2 g = (vL.xy-.26)/vec2(.42,.2); vec2 f = fract(g); float on = step(.35, hash21(floor(g)+vB.x*61.)); col += tint*deck*on*step(.16,f.x)*step(f.x,.84)*step(.25,f.y)*step(f.y,.75)*.62; }
+              else if(kind < .66){ float s = fract((vS.x > vS.y ? vL.x : vL.y)*1.7 - uTime*.35); col += tint*deck*smoothstep(.0,.9,s)*step(s,.92)*.32; }
+              else { vec2 r = (vL.xy-.26)*2.6; vec2 f = fract(r); float vent = deck*step(.55, hash21(floor(r)+vB.x*50.))*step(.18,min(f.x,f.y))*step(max(f.x,f.y),.86); col += uBase*vent*(1.6-1.2*step(.6,f.y)); }
+              col += tint*rim*(.2+.34*vB.y*vB.y+.22*uBeat*step(.7,vB.y)+fresh*2.2);
+              float mast = step(2.1, vS.z)*(1.-smoothstep(.05,.1,length(vL.xy-vec2(.2)))); col += vec3(1.,.12,.1)*mast*4.*step(.55, fract(uTime*.6+vB.x)); }
             else { float u = abs(vN.x) > .5 ? vL.y : vL.x; float len = abs(vN.x) > .5 ? vS.y : vS.x; vec2 n = vec2(max(1.,floor(len/.24)), 1.); vec2 g = vec2(u/len*n.x, vL.z/.26);
               vec2 id = floor(g); vec2 f = fract(g); float win = step(.2,f.x)*step(f.x,.8)*step(.25,f.y)*step(f.y,.78)*step(g.y, floor(vS.z/.26));
               float hsh = hash21(id + vB.x*91. + vN.xy*17.); float lit = step(.42, hsh); float blink = step(.03, fract(hsh*31. + uTime*.03*hsh));
               vec3 wc = uWin[int(hash21(vec2(vB.x*37., floor(id.y/3.)))*2.99)];
-              col = uBase*(.32+.3*(vL.z/max(vS.z,.1))) * (abs(vN.x)>.5 ? .75 : 1.1);
-              col += wc*win*lit*blink*(.55+.5*hsh)*(1.+uLift*.7);
+              col = uBase*(.32+.3*(vL.z/max(vS.z,.1))) * (abs(vN.x)>.5 ? .55 : 1.1);
+              col += wc*win*lit*blink*(abs(vN.x)>.5 ? .6 : 1.)*(.6+.6*hsh)*(1.+uLift*.7);
               float te = vS.z - vL.z; col += uRim*smoothstep(.09,.0,te)*.5*(1.+fresh*3.);
               col += uFog*exp(-vL.z*1.8)*.35; }
             col += light*(.32 + .3*step(vN.z,.5)); col += uRim*fresh*.35; gl_FragColor = vec4(col, 1.); }`,
       }),
     );
     city.frustumCulled = false;
+    city.renderOrder = -2;
     this.group.add(city);
     this.disposables.push(this.lotGeo.geo, city.material);
 
@@ -185,22 +192,23 @@ export class Board {
             else if(m == 2){ float n = hash21(floor(vP*6.)+floor(uTime*30.)); col = vC*2.5*step(.45,n)*max(0.,1.-vI.y*2.6); }
             else if(m == 3){ vec2 q = min(vL.xy, vS.xy-vL.xy); float e = min(q.x,q.y); float h = step(.5, fract((vP.x+vP.y)*.8)); col = uBase*(.5+.45*h); float w = fwidth(e); col += uRim*(1.-smoothstep(.05,.05+w*1.5,abs(e-.07)))*.95*top; if(top<.5) col = uBase*.6 + uRim*smoothstep(.12,.0,vS.z-vL.z)*.7; }
             else if(m == 4){ col = uRim*(top > .5 ? (1.-smoothstep(.35,.6,a))*(1.5+uBeat*.8)+.12 : .32); }
-            else { vec3 wc = mix(uWall, vC, .35); float core = 1.-smoothstep(.1,.32,a); float edge = smoothstep(.72,.9,a); float pulse = exp(-fract((along - uTime*7.)*.06)*9.);
-              float hot = exp(-vI.y*3.2); col = uBase*.8 + wc*(core*(.75+pulse*1.7+uBeat*.25) + edge*.22); if(top<.5) col = uBase*.5 + wc*(.2+.4*smoothstep(.15,.0,vS.z-vL.z)); col += (vC*2.4+.6)*hot; }
+            else { vec3 wc = mix(uRim, vC, .4); float core = 1.-smoothstep(.06,.3,a); float edge = smoothstep(.76,.92,a); float pulse = exp(-fract((along - uTime*7.)*.06)*9.);
+              float hot = exp(-vI.y*3.2); col = uBase*.5 + wc*(core*(1.25+pulse*2.2+uBeat*.35) + exp(-a*3.)*.22 + edge*.3) + vec3(1.)*exp(-a*a*90.)*(.12+pulse*.6); if(top<.5) col = uBase*.4 + wc*(.1+.45*smoothstep(.15,.0,vS.z-vL.z)); col += (vC*2.4+.6)*hot; }
             col += light*.45; gl_FragColor = vec4(col, 1.); }`,
       }),
     );
     beams.frustumCulled = false;
+    beams.renderOrder = -1;
     this.group.add(beams);
     this.disposables.push(this.beamGeo.geo, beams.material);
 
-    // Slab below the board, so it has weight.
+    // Slab below the board, so it has weight. It has no top face: ripples dip below that level.
     const slab = new Mesh(
       new BoxGeometry(w + 1.1, h + 1.1, 0.7),
       new ShaderMaterial({
         uniforms,
         vertexShader: `varying vec3 vN; varying vec3 vP; void main(){ vN = normal; vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-        fragmentShader: `uniform vec3 uBase, uRim, uFloor; varying vec3 vN, vP; void main(){ vec3 c = uFloor*.6; if(vN.z<.5) c = uBase*.5 + uRim*smoothstep(.12,.0,abs(vP.z+.12))*.8; gl_FragColor = vec4(c,1.); }`,
+        fragmentShader: `uniform vec3 uBase, uRim, uFloor; varying vec3 vN, vP; void main(){ if(vN.z > .5) discard; vec3 c = uBase*.5 + uRim*smoothstep(.12,.0,abs(vP.z+.12))*.8; gl_FragColor = vec4(c,1.); }`,
       }),
     );
     slab.position.set(w / 2, h / 2, -0.48);
@@ -320,25 +328,35 @@ export class Board {
    */
   private regrade(now: number): void {
     const { w, h, cells } = this.sim;
-    const taken = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || cells[y * w + x]! >= Cell.Wall;
+    const { turned } = this;
+    // Work in screen terms: u runs right, v runs up. A turned board swaps the two.
+    const uw = turned ? h : w;
+    const vh = turned ? w : h;
+    const taken = (u: number, v: number) => cells[turned ? (h - 1 - u) * w + v : v * w + u]! >= Cell.Wall;
     for (const l of this.lots) {
-      let north = 99;
-      for (let x = l.x; x < l.x + l.w; x++) {
-        let n = 0;
-        while (l.y + l.h + n < h && taken(x, l.y + l.h + n)) n++;
-        if (l.y + l.h + n < h) north = Math.min(north, n);
+      const u0 = turned ? h - l.y - l.h : l.x;
+      const v0 = turned ? l.x : l.y;
+      const lw = turned ? l.h : l.w;
+      const lh = turned ? l.w : l.h;
+      let behind = 99;
+      for (let u = u0; u < u0 + lw; u++) {
+        let v = v0 + lh;
+        while (v < vh && taken(u, v)) v++;
+        if (v < vh) behind = Math.min(behind, v - v0 - lh);
       }
-      const right = l.x + l.w / 2 > w / 2;
-      let side = 99;
-      for (let y = l.y; y < l.y + l.h; y++) {
+      const right = u0 + lw / 2 > uw / 2;
+      let outside = 99;
+      for (let v = v0; v < v0 + lh; v++) {
         let n = 0;
-        const x0 = right ? l.x + l.w : l.x - 1;
-        const s = right ? 1 : -1;
-        while (x0 + n * s >= 0 && x0 + n * s < w && taken(x0 + n * s, y)) n++;
-        if (x0 + n * s >= 0 && x0 + n * s < w) side = Math.min(side, n);
+        let u = right ? u0 + lw : u0 - 1;
+        while (u >= 0 && u < uw && taken(u, v)) {
+          u += right ? 1 : -1;
+          n++;
+        }
+        if (u >= 0 && u < uw) outside = Math.min(outside, n);
       }
-      const lean = Math.abs(l.x + l.w / 2 - w / 2) / 34 + 0.02;
-      const cap = Math.min(5.2, 0.32 + north * 1.05, 0.32 + side / lean);
+      const lean = Math.abs(u0 + lw / 2 - uw / 2) / 34 + 0.02;
+      const cap = Math.min(5.2, 0.32 + behind * 1.05, 0.32 + outside / lean);
       const area = l.w * l.h;
       const want = (0.7 + l.seed * 2.4) * (area >= 4 ? 1.35 : area === 1 ? 0.75 : 1) + (l.seed > 0.86 ? 1.6 : 0);
       const to = Math.max(0.22, Math.min(cap, want));
@@ -350,6 +368,14 @@ export class Board {
     }
     this.uploadLots();
   }
+
+  /** The board lies on its side in tall windows, so "behind" a building means something else. */
+  setTurned(on: boolean): void {
+    if (this.turned === on) return;
+    this.turned = on;
+    this.regrade(G.uTime.value);
+  }
+  private turned = false;
 
   private uploadLots(): void {
     const { attr, geo } = this.lotGeo;

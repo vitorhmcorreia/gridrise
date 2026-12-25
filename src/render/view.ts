@@ -57,6 +57,8 @@ export class View {
   private rise = 0;
   private riseTo = 1;
   private lift = 0;
+  private show = 1;
+  private climb = 0;
   private trauma = 0;
   private flash = new Vector3();
   private aberration = 0;
@@ -69,6 +71,8 @@ export class View {
   private look = new Vector3();
   private playPose: Pose = { pos: new Vector3(0, 6, 40), look: new Vector3(), tilt: -0.6, fov: FOV };
   private snap = true;
+  /** True when the flat board is shown on its side, in tall windows. */
+  turned = false;
   private css = { w: 1, h: 1 };
   /** Screen area kept free for the HUD, in fractions of the height. */
   private safe = { top: 0.12, bottom: 0.11 };
@@ -136,7 +140,6 @@ export class View {
     this.setTheme(theme);
     this.unload();
     this.sim = sim;
-    this.content.position.set(-sim.w / 2, -sim.h / 2, sim.flat ? 0 : -sim.d / 2);
     if (sim.flat) {
       this.board = new Board(sim, this.theme);
       this.content.add(this.board.group);
@@ -154,6 +157,7 @@ export class View {
     this.yaw = sim.flat ? 0 : -0.62 - 0.9;
     this.yawTo = sim.flat ? 0 : -0.62;
     this.frame();
+    this.warm();
   }
 
   private unload(): void {
@@ -175,8 +179,11 @@ export class View {
   }
 
   /** Compile every shader for the loaded level now, rather than on first use during play. */
-  async warm(): Promise<void> {
-    await this.gl.compileAsync(this.scene, this.camera);
+  private warm(): void {
+    // Programs depend on the target they are compiled for, so bind the real one first.
+    this.gl.setRenderTarget(this.post.target);
+    this.gl.compile(this.scene, this.camera);
+    this.gl.setRenderTarget(null);
   }
 
   // -------------------------------------------------------------- camera
@@ -187,6 +194,15 @@ export class View {
     if (!sim) return;
     const aspect = this.css.w / this.css.h;
     const pose = this.playPose;
+    // A wide board in a tall window would be tiny, so it is turned a quarter to fill the height.
+    this.turned = sim.flat && aspect < 0.8;
+    this.board?.setTurned(this.turned);
+    this.content.rotation.z = this.turned ? Math.PI / 2 : 0;
+    if (this.turned) this.content.position.set(sim.h / 2, -sim.w / 2, 0);
+    else this.content.position.set(-sim.w / 2, -sim.h / 2, sim.flat ? 0 : -sim.d / 2);
+    const [bw, bh] = this.turned ? [sim.h, sim.w] : [sim.w, sim.h];
+    // On phones the buttons sit below the progress bar and need more room.
+    const safe = { top: this.safe.top, bottom: aspect < 0.8 ? 0.2 : sim.flat ? this.safe.bottom : 0.135 };
     pose.fov = FOV;
     pose.tilt = sim.flat ? (aspect < 0.9 ? -0.3 : -0.6) : 0.34;
     const cam = new PerspectiveCamera(pose.fov, aspect, 0.5, 1000);
@@ -196,7 +212,7 @@ export class View {
       const g = new Group();
       g.rotation.x = pose.tilt;
       g.updateMatrixWorld();
-      for (const x of [-1, 1]) for (const y of [-1, 1]) pts.push(new Vector3((x * (sim.w + 0.8)) / 2, (y * (sim.h + 0.8)) / 2, 0).applyMatrix4(g.matrixWorld));
+      for (const x of [-1, 1]) for (const y of [-1, 1]) pts.push(new Vector3((x * (bw + 0.8)) / 2, (y * (bh + 0.8)) / 2, 0).applyMatrix4(g.matrixWorld));
     } else {
       const r = Math.hypot(sim.w, sim.d) / 2;
       for (let k = 0; k < 12; k++) {
@@ -207,8 +223,8 @@ export class View {
         }
       }
     }
-    const top = 1 - this.safe.top * 2;
-    const bottom = -1 + this.safe.bottom * 2;
+    const top = 1 - safe.top * 2;
+    const bottom = -1 + safe.bottom * 2;
     let dist = 40;
     let ty = 0;
     const v = new Vector3();
@@ -495,20 +511,23 @@ export class View {
     const won = this.shot === 'finish';
     this.lift += ((won ? 1 : 0) - this.lift) * (1 - Math.exp(-real * 1.3));
     this.desat += ((this.shot === 'over' ? 0.75 : 0) - this.desat) * (1 - Math.exp(-real * 2.5));
-    this.backdrop?.update(this.lift + beat * 0.12);
+    const showing = this.shot === 'menu' || won ? 1 : 0;
+    this.show += (showing - this.show) * (1 - Math.exp(-real * 1.1));
+    this.climb += ((sim?.pct ?? 0) - this.climb) * (1 - Math.exp(-real * 1.6));
+    this.backdrop?.update(this.lift + beat * 0.12, this.show, this.climb);
 
     this.sprites.begin();
     this.lines.begin();
     if (sim && actors) {
       const eye = this.content.worldToLocal(this.camera.position.clone());
-      const view = sim.flat ? new Vector3(0, 0, 1) : eye.sub(new Vector3(sim.w / 2, sim.h / 2, sim.d / 2)).normalize();
+      const view = sim.flat ? new Vector3(0, 0, 1) : eye.clone().sub(new Vector3(sim.w / 2, sim.h / 2, sim.d / 2)).normalize();
       actors.update(dt, alpha, won ? 0 : this.rise, this.sprites, this.board, view);
       if (sim.cut && sim.status === 'play') this.sparks(sim, dt);
       if (this.board) {
         if (aim && !sim.cut) this.drawAim(aim);
         this.board.update(dt, this.rise, this.lift);
       }
-      this.volume?.update(this.rise, this.lines, this.sprites, aim);
+      this.volume?.update(dt, this.rise, this.lift, this.lines, this.sprites, eye.toArray(), aim);
     }
     this.sprites.end();
     this.lines.end();
@@ -518,8 +537,9 @@ export class View {
     this.flash.multiplyScalar(Math.exp(-real * 7));
     this.aberration *= Math.exp(-real * 4.5);
     this.warp *= Math.exp(-real * 4);
+    this.moodLight(real);
     (u.uFlash!.value as Vector3).copy(this.flash);
-    u.uAberration!.value = 0.0035 + this.aberration;
+    u.uAberration!.value = 0.0011 + this.aberration;
     u.uWarp!.value = this.settings.shake > 0 ? this.warp : 0;
     u.uDesat!.value = this.desat;
     u.uScan!.value = this.settings.scan ? 0.8 : 0;
@@ -527,6 +547,22 @@ export class View {
     u.uBloom!.value = 0.82 + beat * 0.06;
     this.gl.info.reset();
     this.post.render(this.scene, this.camera, true);
+  }
+
+  private edge = new Vector3();
+  /** Colour the rim of the screen with whatever state matters most right now. */
+  private moodLight(dt: number): void {
+    const { sim } = this;
+    const goal = new Vector3();
+    if (sim && this.shot === 'play' && sim.status === 'play') {
+      const set = (c: Color, k: number) => goal.set(c.r * k, c.g * k, c.b * k);
+      const throb = 0.7 + 0.3 * Math.sin(G.uTime.value * 7);
+      if (sim.freeze > 0) set(PICKUP_COLORS.freeze, 0.3);
+      else if (sim.overclock > 0) set(PICKUP_COLORS.overclock, 0.22);
+      else if (sim.lives === 1 || sim.timeLeft < 10) set(DANGER, 0.34 * throb);
+    }
+    this.edge.lerp(goal, 1 - Math.exp(-dt * 6));
+    (this.post.final.uniforms.uEdge!.value as Vector3).copy(this.edge);
   }
 
   private sparkClock = 0;
@@ -542,6 +578,12 @@ export class View {
       if (sim.flat) {
         const [x0, y0, x1, y1] = Board.liveRect(sim, h, cut.normal, cut.origin, k);
         const tip = this.board!.tip({ x0, y0, x1, y1 }, cut.normal, k);
+        // Show what each hunter has locked on to.
+        for (const b of sim.balls) {
+          if (b.kind !== 'hunter') continue;
+          const near = [MathUtils.clamp(b.p[0], x0, x1), MathUtils.clamp(b.p[1], y0, y1), 0.5];
+          this.lines.add([b.p[0], b.p[1], 0.5], near, BALL_COLORS.hunter, 0.9, 1.6, 0.7);
+        }
         this.sprites.add(tip[0], tip[1], 0.5, 1.7 + Math.random() * 0.5, col, 1.8, Shape.Glow, 0, 0.6);
         this.sprites.add(tip[0], tip[1], 0.5, 0.7, WHITE, 2.2, Shape.Glow, 0, 0.7);
         for (let i = 0; i < n; i++) this.particles.emit([tip[0], tip[1], 0.5], [(Math.random() - 0.5) * 15, (Math.random() - 0.5) * 15, Math.random() * 11], Math.random() < 0.4 ? WHITE : col, 2.4, 0.2 + Math.random() * 0.35, 0.075, 3);

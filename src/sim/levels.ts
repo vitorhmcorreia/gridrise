@@ -60,9 +60,9 @@ export const SECTORS: SectorDef[] = [
     theme: 'sunset',
     blurb: 'Where the grid went dark first. Learn to cut.',
     levels: [
-      flat(1, 1, { name: 'First Light', balls: times('ion', 1), speed: 6.2, hint: 'cut' }),
-      flat(1, 2, { name: 'Two of a Kind', balls: times('ion', 2), speed: 6.4, hint: 'rotate' }),
-      flat(1, 3, { name: 'Boulevard', balls: times('ion', 3), speed: 6.6, pickups: ['shield', 'freeze'], hint: 'pickup' }),
+      flat(1, 1, { name: 'First Light', balls: times('ion', 2), speed: 5.4, hint: 'cut' }),
+      flat(1, 2, { name: 'Rush Hour', balls: times('ion', 3), speed: 6, hint: 'rotate' }),
+      flat(1, 3, { name: 'Boulevard', balls: times('ion', 3), speed: 6.8, pickups: ['shield', 'freeze'], hint: 'pickup' }),
       flat(1, 4, { name: 'Palm Median', balls: times('ion', 3), speed: 6.8, blocks: [[15, 5, 2, 10]], pickups: ['overclock', 'data'], hint: 'greed' }),
       flat(1, 5, { name: 'Redline', balls: ['ion', 'ion', 'surge', 'surge'], speed: 6.8, pickups: ['freeze', 'shield', 'data'], hint: 'surge' }),
       core(1, 6, { name: 'Core Breach: Dusk', balls: times('ion', 2), speed: 4.6, hint: 'volume' }),
@@ -116,9 +116,13 @@ export const LEVELS: LevelDef[] = SECTORS.flatMap((s) => s.levels);
 export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id);
 export const sectorOf = (id: string): SectorDef => SECTORS.find((s) => s.levels.some((l) => l.id === id)) ?? SECTORS[0]!;
 
-/** Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras. */
+/**
+ * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras.
+ * A cube fills up much faster than a board, so there a ball is added every second level: with one
+ * per level, even careful play ran out of time from level 8 on (see `npm run balance`).
+ */
 export function endlessLevel(n: number, volume: boolean, seed: number): LevelDef {
-  const balls = times('ion', Math.min(16, n + 1));
+  const balls = times('ion', volume ? Math.min(10, 2 + Math.floor((n - 1) / 2)) : Math.min(16, n + 1));
   const base = volume ? CUBE : FLAT;
   return {
     ...base,

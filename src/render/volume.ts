@@ -1,4 +1,4 @@
-import { BackSide, BoxGeometry, Color, DoubleSide, AdditiveBlending, Group, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3 } from 'three';
+import { AdditiveBlending, BackSide, BoxGeometry, Color, DoubleSide, FrontSide, Group, Mesh, NormalBlending, PlaneGeometry, ShaderMaterial, Vector2, Vector3 } from 'three';
 import type { Sim } from '../sim/sim';
 import type { Axis, CutHalf, SimEvent } from '../sim/types';
 import type { Lines, Sprites } from './batch';
@@ -6,73 +6,68 @@ import { Shape } from './batch';
 import { G, NOISE } from './shared';
 import { DANGER, HALF_COLORS, type Theme } from './themes';
 
-interface Crystal {
-  mesh: Mesh<BoxGeometry, ShaderMaterial>;
-  lo: number[];
-  hi: number[];
-  sheet: boolean;
+type BoxMesh = Mesh<BoxGeometry, ShaderMaterial>;
+interface Room {
+  mesh: BoxMesh;
+  /** Current bounds, easing towards the target ones: captured walls slam shut. */
+  lo: Vector3;
+  hi: Vector3;
+  toLo: Vector3;
+  toHi: Vector3;
   at: number;
 }
+interface Crystal {
+  mesh: BoxMesh;
+  lo: number[];
+  hi: number[];
+  at: number;
+}
+const glow = { transparent: true, depthWrite: false, blending: AdditiveBlending } as const;
+const UNIT = new BoxGeometry(1, 1, 1);
 
-const add = { transparent: true, depthWrite: false, blending: AdditiveBlending } as const;
-
-/** The 3D arena: a glass box, sheets of light that slice it, and crystal where it is captured. */
+/**
+ * The 3D arena. The space the balls can still reach is a bright room with a solid grid on its
+ * far walls. Everything captured turns into dark crystal, so what is left to cut is always the
+ * brightest thing on screen.
+ */
 export class Volume {
   readonly group = new Group();
+  private rooms: Room[] = [];
   private crystals: Crystal[] = [];
   private sheet: Mesh<PlaneGeometry, ShaderMaterial>;
   private ghost: Mesh<PlaneGeometry, ShaderMaterial>;
-  private shell: Mesh<BoxGeometry, ShaderMaterial>;
-  private broken = { at: -9, lo: [0, 0, 0], hi: [0, 0, 0], normal: 0 as Axis };
+  private broken = { at: -9, lo: [0, 0, 0], hi: [0, 0, 0] };
   private uRise = { value: 0 };
+  private quad = new PlaneGeometry(1, 1);
 
   constructor(private sim: Sim, private theme: Theme) {
-    const { w, h, d } = sim;
-    const size = new Vector3(w, h, d);
-    this.shell = new Mesh(
-      new BoxGeometry(w, h, d),
-      new ShaderMaterial({
-        side: BackSide,
-        uniforms: { ...G, uSize: { value: size }, uGrid: { value: theme.grid }, uFloor: { value: theme.floor }, uRim: { value: theme.rim }, uRise: this.uRise },
-        vertexShader: `uniform vec3 uSize; varying vec3 vP, vN; void main(){ vP = position + uSize*.5; vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-        fragmentShader: /* glsl */ `${NOISE}
-          uniform vec3 uSize, uGrid, uFloor, uRim; uniform vec4 uBalls[16]; uniform vec3 uBallColors[16]; uniform int uBallCount; uniform float uBeat, uTime, uRise; varying vec3 vP, vN;
-          void main(){ vec3 an = abs(vN); vec2 p = an.x > .5 ? vP.zy : an.y > .5 ? vP.xz : vP.xy; vec2 s = an.x > .5 ? uSize.zy : an.y > .5 ? uSize.xz : uSize.xy;
-            float line = max(gridLine(p.x, .05), gridLine(p.y, .05)), major = max(gridLine(p.x/3., .02), gridLine(p.y/3., .02));
-            vec3 col = uFloor*(an.y > .5 ? 1.5 : .9) + uGrid*(line*.12 + major*(.2+.1*uBeat)); vec2 q = min(p, s-p); col += uRim*exp(-min(q.x,q.y)*1.5)*.16;
-            // Each ball throws a marker on every wall it faces: three shadows fix a point in space.
-            for(int i=0;i<16;i++){ if(i>=uBallCount) break; vec3 b = uBalls[i].xyz; vec2 bp = an.x > .5 ? b.zy : an.y > .5 ? b.xz : b.xy; float gap = abs(dot(vP-b, vN)); vec2 e = p-bp; float r = length(e);
-              float k = uBalls[i].w/(1.+gap*.16); col += uBallColors[i]*k*(exp(-r*r*.42)*.55 + (1.-smoothstep(.03,.11,abs(r-.62)))*.9 + exp(-min(abs(e.x),abs(e.y))*16.)*exp(-r*.32)*.2); }
-            float y = vP.y/uSize.y; col *= smoothstep(0.,.15, uRise*1.3 - y); col += uRim*exp(-abs(uRise*1.3-y)*16.)*step(uRise,.99); gl_FragColor = vec4(col, 1.); }`,
-      }),
-    );
-    this.shell.position.set(w / 2, h / 2, d / 2);
-    this.group.add(this.shell);
-
     const sheetMat = (ghost: boolean) =>
       new ShaderMaterial({
-        ...add,
+        ...glow,
         side: DoubleSide,
-        depthTest: true,
         uniforms: { ...G, uSpan: { value: new Vector2(1, 1) }, uOrigin: { value: new Vector2() }, uReach: { value: 0 }, uA: { value: HALF_COLORS[0].clone() }, uB: { value: HALF_COLORS[1].clone() }, uGhost: { value: ghost ? 1 : 0 } },
         vertexShader: `uniform vec2 uSpan; varying vec2 vP; void main(){ vP = (position.xy+.5)*uSpan; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
         fragmentShader: /* glsl */ `${NOISE}
           uniform vec2 uSpan, uOrigin; uniform float uReach, uGhost, uTime; uniform vec3 uA, uB; varying vec2 vP;
-          void main(){ vec2 q = min(vP, uSpan-vP); float e = min(q.x,q.y); float rim = exp(-e*7.); float hexl = max(gridLine(vP.x,.06), gridLine(vP.y,.06));
-            if(uGhost > .5){ float s = smoothstep(.4,.6,fract((vP.x+vP.y)*.5 - uTime*.8)); gl_FragColor = vec4(uA*(.05 + .06*s + rim*.55 + hexl*.06), 1.); return; }
+          void main(){ vec2 q = min(vP, uSpan-vP); float e = min(q.x,q.y); float rim = exp(-e*7.); float mesh = max(gridLine(vP.x,.06), gridLine(vP.y,.06));
+            if(uGhost > .5){ float s = smoothstep(.4,.6,fract((vP.x+vP.y)*.5 - uTime*.8)); gl_FragColor = vec4(uA*(.07 + .07*s + rim*.55 + mesh*.08), 1.); return; }
             vec2 o = abs(vP-uOrigin); float dm = o.x+o.y; if(dm > uReach) discard; float front = exp(-(uReach-dm)*1.6); vec3 c = mix(uA, uB, step(uOrigin.x, vP.x));
-            float fl = .85+.15*sin(uTime*50.+dm*4.); gl_FragColor = vec4(c*(.2 + hexl*.3 + front*2.6 + rim*.6)*fl + vec3(1.)*front*front*.9, 1.); }`,
+            float fl = .85+.15*sin(uTime*50.+dm*4.); gl_FragColor = vec4(c*(.2 + mesh*.3 + front*2.6 + rim*.6)*fl + vec3(1.)*front*front*.9, 1.); }`,
       });
-    const quad = new PlaneGeometry(1, 1);
-    this.sheet = new Mesh(quad, sheetMat(false));
-    this.ghost = new Mesh(quad, sheetMat(true));
+    this.sheet = new Mesh(this.quad, sheetMat(false));
+    this.ghost = new Mesh(this.quad, sheetMat(true));
     this.sheet.visible = this.ghost.visible = false;
     this.sheet.renderOrder = 12;
     this.ghost.renderOrder = 11;
     this.group.add(this.sheet, this.ghost);
+    this.syncRooms(true);
+    // Never drawn: it makes the crystal shader compile while loading, not at the first capture.
+    const warm = new Mesh(UNIT, this.crystalMaterial(new Vector3(1, 1, 1), new Vector3(1, 0, 0), 0));
+    warm.visible = false;
+    this.group.add(warm);
   }
 
-  private bounds(cells: number[]): [number[], number[]] {
+  private bounds(cells: Iterable<number>): [number[], number[]] {
     const lo = [99, 99, 99];
     const hi = [0, 0, 0];
     for (const i of cells) {
@@ -85,81 +80,144 @@ export class Volume {
     return [lo, hi];
   }
 
-  private crystal(cells: number[], sheet: boolean, normal: Axis, origin: readonly number[]): void {
+  /** One bright room for each region that still holds a ball. */
+  private syncRooms(instant = false): void {
+    const { sim } = this;
+    const lo = Array.from({ length: sim.regions }, () => new Vector3(99, 99, 99));
+    const hi = Array.from({ length: sim.regions }, () => new Vector3());
+    for (let i = 0; i < sim.region.length; i++) {
+      const r = sim.region[i]!;
+      if (!r) continue;
+      const [x, y, z] = sim.xyz(i);
+      lo[r - 1]!.min(new Vector3(x, y, z));
+      hi[r - 1]!.max(new Vector3(x + 1, y + 1, z + 1));
+    }
+    const old = this.rooms;
+    this.rooms = lo.map((l, k) => {
+      const h = hi[k]!;
+      const mid = l.clone().add(h).multiplyScalar(0.5);
+      // Start from the room this one was cut out of, so the wall can be seen to close in.
+      const from = old.find((o) => ['x', 'y', 'z'].every((a) => mid[a as 'x'] > o.toLo[a as 'x'] && mid[a as 'x'] < o.toHi[a as 'x']));
+      const mesh = this.roomMesh();
+      this.group.add(mesh);
+      return { mesh, lo: (from && !instant ? from.lo : l).clone(), hi: (from && !instant ? from.hi : h).clone(), toLo: l, toHi: h, at: instant ? -9 : G.uTime.value };
+    });
+    for (const o of old) {
+      this.group.remove(o.mesh);
+      o.mesh.material.dispose();
+    }
+  }
+
+  private roomMesh(): BoxMesh {
+    const { sim, theme } = this;
+    const m = new Mesh(
+      UNIT,
+      new ShaderMaterial({
+        side: BackSide,
+        uniforms: { ...G, uLo: { value: new Vector3() }, uHi: { value: new Vector3() }, uFull: { value: new Vector3(sim.w, sim.h, sim.d) }, uGrid: { value: theme.grid }, uFloor: { value: theme.floor }, uRim: { value: theme.rim }, uRise: this.uRise, uHot: { value: 0 } },
+        vertexShader: `uniform vec3 uLo, uHi; varying vec3 vP, vN; void main(){ vP = mix(uLo, uHi, position+.5); vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+        fragmentShader: /* glsl */ `${NOISE}
+          uniform vec3 uLo, uHi, uFull, uGrid, uFloor, uRim; uniform vec4 uBalls[16]; uniform vec3 uBallColors[16]; uniform int uBallCount; uniform float uBeat, uTime, uRise, uHot; varying vec3 vP, vN;
+          void main(){ vec3 an = abs(vN); vec2 p = an.x > .5 ? vP.zy : an.y > .5 ? vP.xz : vP.xy; vec2 lo = an.x > .5 ? uLo.zy : an.y > .5 ? uLo.xz : uLo.xy; vec2 hi = an.x > .5 ? uHi.zy : an.y > .5 ? uHi.xz : uHi.xy;
+            float line = max(gridLine(p.x, .05), gridLine(p.y, .05)), major = max(gridLine(p.x/3., .025), gridLine(p.y/3., .025));
+            vec3 col = uFloor*(an.y > .5 ? 1.5 : .9) + uGrid*(line*.2 + major*(.34+.14*uBeat)); vec2 q = min(p-lo, hi-p); float e = min(q.x,q.y); col += uRim*(exp(-e*1.3)*.22 + uHot*.5*exp(-e*.35));
+            // Each ball throws a marker on every wall it faces: three shadows fix a point in space.
+            for(int i=0;i<16;i++){ if(i>=uBallCount) break; vec3 b = uBalls[i].xyz; if(any(lessThan(b,uLo)) || any(greaterThan(b,uHi))) continue; vec2 bp = an.x > .5 ? b.zy : an.y > .5 ? b.xz : b.xy; float gap = abs(dot(vP-b, vN)); vec2 d = p-bp; float r = length(d);
+              float k = uBalls[i].w/(1.+gap*.13); col += uBallColors[i]*k*(exp(-r*r*.42)*.6 + (1.-smoothstep(.04,.13,abs(r-.62)))*1.1 + exp(-min(abs(d.x),abs(d.y))*16.)*exp(-r*.28)*.3); }
+            float y = vP.y/uFull.y; col *= smoothstep(0.,.15, uRise*1.3 - y); col += uRim*exp(-abs(uRise*1.3-y)*16.)*step(uRise,.99); gl_FragColor = vec4(col, 1.); }`,
+      }),
+    );
+    m.renderOrder = 1;
+    return m;
+  }
+
+  private crystalMaterial(s: Vector3, dir: Vector3, now: number): ShaderMaterial {
+    return new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: NormalBlending,
+        premultipliedAlpha: true,
+        side: FrontSide,
+        uniforms: { ...G, uS: { value: s }, uCol: { value: this.theme.rim }, uBase: { value: this.theme.building }, uWin: { value: this.theme.windows }, uAt: { value: now }, uDir: { value: dir }, uSeed: { value: (now * 7.3) % 90 }, uLift: this.uLift },
+        vertexShader: `uniform vec3 uS; varying vec3 vP, vN; void main(){ vP = (position+.5)*uS; vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+        fragmentShader: /* glsl */ `${NOISE}
+          uniform vec3 uS, uCol, uDir, uBase; uniform vec3 uWin[3]; uniform float uTime, uAt, uSeed, uBeat, uLift; varying vec3 vP, vN;
+          void main(){ float t = uTime-uAt; vec3 an = abs(vN); vec2 p = an.x>.5 ? vP.zy : an.y>.5 ? vP.xz : vP.xy; vec2 s = an.x>.5 ? uS.zy : an.y>.5 ? uS.xz : uS.xy;
+            float along = dot(vP, abs(uDir)); if(uDir.x+uDir.y+uDir.z < 0.) along = dot(uS,abs(uDir)) - along; float sweep = t*30. - along; if(sweep < 0.) discard;
+            float hot = exp(-sweep*.6)*exp(-t*1.2) + exp(-t*3.)*.3; vec2 q = min(p, s-p); float e = min(q.x,q.y);
+            vec2 g = p*vec2(1.7,1.7); vec2 id = floor(g), f = fract(g); float h = hash21(id+uSeed+an.xy*31.); float win = step(.58,h)*step(.2,f.x)*step(f.x,.8)*step(.3,f.y)*step(f.y,.7); win = mix(win, .1, smoothstep(.4,1.,fwidth(g.x)+fwidth(g.y)));
+            float top = step(.5, an.y); vec3 c = uBase*(.16+.1*top) + uWin[int(h*9.)%3]*win*(1.-top)*(.16+.1*uBeat+uLift*.7) + uCol*(exp(-e*6.)*.16 + hot*.9); gl_FragColor = vec4(c, .3 + .1*top + uLift*.3); }`,
+      });
+  }
+
+  private crystal(cells: number[], normal: Axis, origin: readonly number[]): void {
     const [lo, hi] = this.bounds(cells);
     const s = new Vector3(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!);
     const dir = new Vector3();
     dir.setComponent(normal, lo[normal]! >= origin[normal]! ? 1 : -1);
     const now = G.uTime.value;
-    const mesh = new Mesh(
-      new BoxGeometry(s.x, s.y, s.z),
-      new ShaderMaterial({
-        ...add,
-        side: DoubleSide,
-        uniforms: { ...G, uS: { value: s }, uCol: { value: sheet ? this.theme.wall : this.theme.rim }, uWin: { value: this.theme.windows }, uAt: { value: now }, uDir: { value: dir }, uSheet: { value: sheet ? 1 : 0 }, uSeed: { value: Math.random() * 90 } },
-        vertexShader: `uniform vec3 uS; varying vec3 vP, vN; void main(){ vP = position + uS*.5; vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-        fragmentShader: /* glsl */ `${NOISE}
-          uniform vec3 uS, uCol, uDir; uniform vec3 uWin[3]; uniform float uTime, uAt, uSheet, uSeed, uBeat; varying vec3 vP, vN;
-          void main(){ float t = uTime-uAt; vec3 an = abs(vN); vec2 p = an.x>.5 ? vP.zy : an.y>.5 ? vP.xz : vP.xy; vec2 s = an.x>.5 ? uS.zy : an.y>.5 ? uS.xz : uS.xy;
-            float along = dot(vP, abs(uDir)); if(uDir.x+uDir.y+uDir.z < 0.) along = dot(uS,abs(uDir)) - along; float sweep = t*26. - along; if(sweep < 0.) discard;
-            float hot = exp(-sweep*.5) + exp(-t*2.5)*.35; vec2 q = min(p, s-p); float rim = exp(-min(q.x,q.y)*9.);
-            if(uSheet > .5){ gl_FragColor = vec4(uCol*(.028 + rim*.12 + hot*.8), 1.); return; }
-            vec2 g = p*vec2(1.6,2.2); vec2 id = floor(g), f = fract(g); float h = hash21(id+uSeed+an.xy*31.); float win = step(.62,h)*step(.22,f.x)*step(f.x,.78)*step(.25,f.y)*step(f.y,.72);
-            vec3 c = uCol*(.018 + rim*.16) + uWin[int(h*9.)%3]*win*.13*(.7+.3*uBeat) + uCol*hot; gl_FragColor = vec4(c, 1.); }`,
-      }),
-    );
+    const mesh = new Mesh(UNIT, this.crystalMaterial(s, dir, now));
     mesh.position.set((lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2);
-    mesh.renderOrder = 5;
+    mesh.scale.copy(s).multiplyScalar(0.996);
+    mesh.renderOrder = 13;
     this.group.add(mesh);
-    this.crystals.push({ mesh, lo, hi, sheet, at: now });
+    this.crystals.push({ mesh, lo, hi, at: now });
   }
+  private uLift = { value: 0 };
 
   onEvent(e: SimEvent): void {
-    if (e.t === 'halfDone') this.crystal(e.cells, true, e.normal, e.origin);
-    else if (e.t === 'capture') this.crystal(e.cells, false, e.normal, e.origin);
+    if (e.t === 'halfDone') this.syncRooms();
+    else if (e.t === 'capture') this.crystal(e.cells, e.normal, e.origin);
     else if (e.t === 'halfBroken' && e.cells.length) {
       const [lo, hi] = this.bounds(e.cells);
-      this.broken = { at: G.uTime.value, lo, hi, normal: e.normal };
+      this.broken = { at: G.uTime.value, lo, hi };
     }
   }
 
   private place(m: Mesh<PlaneGeometry, ShaderMaterial>, half: CutHalf, normal: Axis, origin: readonly number[]): void {
     const [lo, hi] = this.bounds(half.cells);
-    const c = [0, 1, 2].map((a) => (lo[a]! + hi[a]!) / 2);
     const s = [0, 1, 2].map((a) => hi[a]! - lo[a]!);
-    m.position.set(c[0]!, c[1]!, c[2]!);
+    m.position.set((lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2);
     const span = m.material.uniforms.uSpan!.value as Vector2;
     const o = m.material.uniforms.uOrigin!.value as Vector2;
     if (normal === 0) {
       m.rotation.set(0, Math.PI / 2, 0);
-      m.scale.set(s[2]!, s[1]!, 1);
       span.set(s[2]!, s[1]!);
       o.set(hi[2]! - origin[2]! - 0.5, origin[1]! + 0.5 - lo[1]!);
     } else if (normal === 1) {
       m.rotation.set(-Math.PI / 2, 0, 0);
-      m.scale.set(s[0]!, s[2]!, 1);
       span.set(s[0]!, s[2]!);
       o.set(origin[0]! + 0.5 - lo[0]!, hi[2]! - origin[2]! - 0.5);
     } else {
       m.rotation.set(0, 0, 0);
-      m.scale.set(s[0]!, s[1]!, 1);
       span.set(s[0]!, s[1]!);
       o.set(origin[0]! + 0.5 - lo[0]!, origin[1]! + 0.5 - lo[1]!);
     }
+    m.scale.set(span.x, span.y, 1);
   }
 
-  update(rise: number, lines: Lines, sprites: Sprites, aim: { normal: Axis; cell: [number, number, number]; ok: boolean } | null): void {
+  update(dt: number, rise: number, lift: number, lines: Lines, sprites: Sprites, eye: readonly number[], aim: { normal: Axis; cell: [number, number, number]; ok: boolean } | null): void {
     const { sim, theme } = this;
     const now = G.uTime.value;
     this.uRise.value = rise;
-    const box = [sim.w, sim.h, sim.d];
-    if (rise > 0.6) lines.box([0, 0, 0], box, theme.rim, 1.1 + G.uBeat.value * 0.5, 2.2);
-    for (const c of this.crystals) {
-      const k = Math.min(1, (now - c.at) * 2);
-      if (!c.sheet) lines.box(c.lo.map((v) => v + 0.06), c.hi.map((v) => v - 0.06), theme.wall, 0.34 * k + Math.exp(-(now - c.at) * 3), 1.3);
+    this.uLift.value = lift;
+    const beat = G.uBeat.value;
+    if (rise > 0.6) lines.box([0, 0, 0], [sim.w, sim.h, sim.d], theme.grid, 0.5 + lift, 1.6);
+    const k = 1 - Math.exp(-dt * 11);
+    for (const r of this.rooms) {
+      r.lo.lerp(r.toLo, k);
+      r.hi.lerp(r.toHi, k);
+      r.mesh.position.copy(r.lo).add(r.hi).multiplyScalar(0.5);
+      r.mesh.scale.copy(r.hi).sub(r.lo);
+      const u = r.mesh.material.uniforms;
+      (u.uLo!.value as Vector3).copy(r.lo);
+      (u.uHi!.value as Vector3).copy(r.hi);
+      u.uHot!.value = Math.exp(-(now - r.at) * 3.5);
+      if (rise > 0.6) lines.box(r.lo.toArray(), r.hi.toArray(), theme.rim, 1.35 + beat * 0.6 + (u.uHot!.value as number) * 2, 2.8, eye);
     }
+    for (const c of this.crystals) lines.box(c.lo.map((v) => v + 0.08), c.hi.map((v) => v - 0.08), theme.rim, 0.12 + lift * 0.8 + 1.6 * Math.exp(-(now - c.at) * 3), 1.2);
     const age = now - this.broken.at;
-    if (age < 0.5) lines.box(this.broken.lo, this.broken.hi, DANGER, 3 * (1 - age * 2) * (Math.random() > 0.3 ? 1 : 0.2), 3);
+    if (age < 0.5) lines.box(this.broken.lo, this.broken.hi, DANGER, 3 * (1 - age * 2) * (Math.sin(now * 90) > -0.3 ? 1 : 0.2), 3);
 
     const { cut } = sim;
     this.sheet.visible = !!cut;
@@ -169,39 +227,33 @@ export class Volume {
       this.sheet.material.uniforms.uReach!.value = half.reach + 0.5;
     }
     this.ghost.visible = false;
-    if (aim && !cut) {
-      const half = sim.plan(aim.normal, ...aim.cell)[0]!;
-      const [lo, hi] = this.bounds(half.cells);
-      this.place(this.ghost, half, aim.normal, aim.cell);
-      this.ghost.visible = true;
-      const col = aim.ok ? HALF_COLORS[0] : DANGER;
-      (this.ghost.material.uniforms.uA!.value as Color).copy(col);
-      const a = aim.normal;
-      const at = aim.cell[a] + 0.5;
-      lo[a] = hi[a] = at;
-      lines.box(lo, hi, col, 0.8, 2.2);
-      sprites.add(aim.cell[0] + 0.5, aim.cell[1] + 0.5, aim.cell[2] + 0.5, 0.8, col, 1.6, Shape.Cross, 0, 0.5);
-      // Tethers: which side of the cut each ball is on, and how far away.
-      for (const b of sim.balls) {
-        const inside = [0, 1, 2].every((k) => k === a || (b.p[k]! >= lo[k]! && b.p[k]! <= hi[k]!));
-        if (!inside) continue;
-        const foot = [...b.p];
-        foot[a] = at;
-        const side = b.p[a] < at ? HALF_COLORS[0] : HALF_COLORS[1];
-        lines.add(b.p, foot, side, 0.75, 1.6, 0.8);
-        sprites.add(foot[0]!, foot[1]!, foot[2]!, 0.42, side, 1.2, Shape.Ring);
-      }
+    if (!aim || cut) return;
+    const half = sim.plan(aim.normal, ...aim.cell)[0]!;
+    const [lo, hi] = this.bounds(half.cells);
+    this.place(this.ghost, half, aim.normal, aim.cell);
+    this.ghost.visible = true;
+    const col = aim.ok ? HALF_COLORS[0] : DANGER;
+    (this.ghost.material.uniforms.uA!.value as Color).copy(col);
+    const a = aim.normal;
+    const at = aim.cell[a] + 0.5;
+    lo[a] = hi[a] = at;
+    lines.box(lo, hi, col, 0.8, 2.4);
+    sprites.add(aim.cell[0] + 0.5, aim.cell[1] + 0.5, aim.cell[2] + 0.5, 0.8, col, 1.6, Shape.Cross, 0, 0.5);
+    // Tethers: which side of the cut each ball is on, and how far away.
+    for (const b of sim.balls) {
+      if (![0, 1, 2].every((i) => i === a || (b.p[i]! >= lo[i]! && b.p[i]! <= hi[i]!))) continue;
+      const foot = [...b.p];
+      foot[a] = at;
+      const side = b.p[a] < at ? HALF_COLORS[0] : HALF_COLORS[1];
+      lines.add(b.p, foot, side, 0.9, 1.8, 0.8);
+      sprites.add(foot[0]!, foot[1]!, foot[2]!, 0.42, side, 1.4, Shape.Ring);
     }
   }
 
   dispose(): void {
-    for (const c of this.crystals) {
-      c.mesh.geometry.dispose();
-      c.mesh.material.dispose();
-    }
-    for (const m of [this.shell, this.sheet, this.ghost]) {
-      m.geometry.dispose();
-      m.material.dispose();
-    }
+    for (const c of [...this.crystals, ...this.rooms]) c.mesh.material.dispose();
+    this.sheet.material.dispose();
+    this.ghost.material.dispose();
+    this.quad.dispose();
   }
 }

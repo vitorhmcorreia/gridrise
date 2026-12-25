@@ -225,6 +225,7 @@ export class Game {
   }
   private nudge(dx: number, dy: number): void {
     const { sim } = this;
+    if (this.view.turned) [dx, dy] = [dy, -dx];
     const c = this.cell ?? [sim.w >> 1, sim.h >> 1, sim.d >> 1];
     this.keyAim = true;
     const max = [sim.w - 1, sim.h - 1, sim.d - 1];
@@ -428,7 +429,7 @@ export class Game {
         if (s === 14 && this.lowTick === 99) this.setIntensity();
       }
     }
-    if (this.phase === 'play' || this.phase === 'intro' || this.phase === 'ending' || this.phase === 'paused') this.ui.updateHud(this.sim, this.run.score + this.sim.score, this.normal, dt);
+    if (this.phase === 'play' || this.phase === 'intro' || this.phase === 'ending' || this.phase === 'paused') this.ui.updateHud(this.sim, this.run.score + this.sim.score, this.view.turned ? 1 - this.normal : this.normal, dt);
     const aim = this.aim();
     this.view.render(scaled, this.acc / STEP, aim, this.beat(), dt);
   }

@@ -18,8 +18,8 @@ export const MAX_MULT = 5;
 
 const NEAR = 0.6;
 const EPS = 1e-4;
-const FLICKER_LIT = 2.3;
-const FLICKER_DARK = 1.3;
+export const FLICKER_LIT = 2.3;
+export const FLICKER_DARK = 1.3;
 const SURGE_GAIN = 1.09;
 const SURGE_MAX = 1.9;
 const HUNTER_TURN = 2.6;

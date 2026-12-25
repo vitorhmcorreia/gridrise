@@ -35,7 +35,7 @@ vec3 t(float x, float y){ return texture(tSrc, vUv + vec2(x,y)*uPx).rgb; }
 void main(){ vec3 s = t(-2.,0.)+t(2.,0.)+t(0.,2.)+t(0.,-2.) + 2.*(t(-1.,1.)+t(1.,1.)+t(-1.,-1.)+t(1.,-1.)); o = vec4(s/12.*uGain, 1.); }`;
 
 const FINAL = /* glsl */ `${HEAD}
-uniform sampler2D tBloom; uniform float uTime, uBloom, uAberration, uScan, uDesat, uWarp, uFade, uGrain; uniform vec3 uFlash; uniform vec2 uOut; uniform vec2 uFocus;
+uniform sampler2D tBloom; uniform float uTime, uBloom, uAberration, uScan, uDesat, uWarp, uFade, uGrain; uniform vec3 uFlash, uEdge; uniform vec2 uOut; uniform vec2 uFocus;
 float h(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 void main(){
   vec2 uv = vUv; vec2 c = uv - .5;
@@ -44,7 +44,7 @@ void main(){
   if(ab > .0004){ col.r = texture(tSrc, uv + c*ab).r; col.g = texture(tSrc, uv).g; col.b = texture(tSrc, uv - c*ab).b; }
   else col = texture(tSrc, uv).rgb;
   col = max(col, 0.) + max(texture(tBloom, uv).rgb, 0.) * uBloom;
-  col += uFlash;
+  col += uFlash + uEdge*smoothstep(.2,.5,dot(c,c));
   // Filmic shoulder on the brightest channel, so that neon keeps its hue, with a little bleed to white.
   float m = max(col.r, max(col.g, col.b));
   float t = 1. - exp(-m*1.18); vec3 hue = col / max(m, 1e-4);
@@ -99,6 +99,7 @@ export class Post {
       uFade: { value: 1 },
       uGrain: { value: 0.022 },
       uFlash: { value: new Vector3() },
+      uEdge: { value: new Vector3() },
       uOut: { value: new Vector2(1, 1) },
       uFocus: { value: new Vector2(0.5, 0.5) },
     });

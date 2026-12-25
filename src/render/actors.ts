@@ -18,15 +18,16 @@ import {
   Vector3,
   type Object3D,
 } from 'three';
-import type { Sim } from '../sim/sim';
+import { FLICKER_DARK, FLICKER_LIT, type Sim } from '../sim/sim';
 import type { Ball, BallKind, PickupKind } from '../sim/types';
 import { Shape, type Sprites } from './batch';
 import type { Board } from './board';
 import { G } from './shared';
 import { BALL_COLORS, PICKUP_COLORS } from './themes';
 
-const TRAIL = 30;
+const TRAIL = 34;
 const MAX = 16;
+const FLICKER_CYCLE = FLICKER_LIT + FLICKER_DARK;
 
 const ICON: Record<PickupKind, number> = {
   freeze: Shape.Snow,
@@ -131,7 +132,7 @@ export class Actors {
         vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
         fragmentShader: /* glsl */ `uniform vec3 uCol; uniform float uDark, uFlash, uIce, uTime; varying vec3 vN, vV;
           void main(){ float f = clamp(dot(normalize(vN), vV), 0., 1.); vec3 c = mix(uCol, vec3(.55,.9,1.), uIce*.7);
-            vec3 hot = c*(1.1 + 1.6*pow(1.-f, 1.6)) + vec3(1.)*pow(f, 3.)*1.15 + c*uFlash*3.; float a = mix(1., .16 + .5*pow(1.-f, 2.), uDark); gl_FragColor = vec4(mix(hot, c*.7, uDark), a); }`,
+            vec3 hot = c*(1.1 + 1.6*pow(1.-f, 1.6)) + vec3(1.)*pow(f, 4.)*.8 + c*uFlash*3.; float a = mix(1., .16 + .5*pow(1.-f, 2.), uDark); gl_FragColor = vec4(mix(hot, c*.7, uDark), a); }`,
       });
       const root = new Group();
       for (const g of shapes(b.kind)) root.add(new Mesh(g, mat));
@@ -204,7 +205,7 @@ export class Actors {
       const t = a.trail;
       if (a.len === 0) for (let k = 0; k < TRAIL; k++) t.set([a.pos.x, a.pos.y, a.pos.z], k * 3);
       const moved = Math.hypot(a.pos.x - t[3]!, a.pos.y - t[4]!, a.pos.z - t[5]!);
-      if (moved > 0.16 || a.len === 0) {
+      if (moved > 0.2 || a.len === 0) {
         t.copyWithin(3, 0, (TRAIL - 1) * 3);
         a.len++;
       }
@@ -220,11 +221,11 @@ export class Actors {
         side.crossVectors(dir, view);
         if (side.lengthSq() < 1e-8) side.set(0, 0, 0);
         const f = 1 - k / (TRAIL - 1);
-        side.normalize().multiplyScalar(b.r * 0.82 * f);
+        side.normalize().multiplyScalar(b.r * (0.25 + 0.65 * f));
         const v = (i * TRAIL + k) * 2;
         this.pos.setXYZ(v, at.x + side.x, at.y + side.y, at.z + side.z);
         this.pos.setXYZ(v + 1, at.x - side.x, at.y - side.y, at.z - side.z);
-        const p = f * f * 0.85 * heat;
+        const p = f ** 1.5 * 1.7 * heat;
         this.col.setXYZW(v, col.r * p, col.g * p, col.b * p, 1);
         this.col.setXYZW(v + 1, col.r * p, col.g * p, col.b * p, -1);
       }
@@ -234,7 +235,8 @@ export class Actors {
         G.uBallColors.value[i]!.copy(col);
       }
       sprites.add(a.pos.x, a.pos.y, a.pos.z, b.r * (3.1 + a.flash), col, 0.6 * lit, Shape.Glow, 0, 0.3);
-      if (a.kind === 'flicker' && b.dark) sprites.add(a.pos.x, a.pos.y, a.pos.z, b.r * 1.7, col, 0.5, Shape.Ring, 0, 0.3);
+      // A dark flicker carries a clock that runs out as it comes back.
+      if (a.kind === 'flicker' && b.dark) sprites.add(a.pos.x, a.pos.y, a.pos.z, b.r * 2.1, col, 1.1, Shape.Timer, 1 - ((b.phase % FLICKER_CYCLE) - FLICKER_LIT) / FLICKER_DARK, 0.3);
       board?.field.glow(a.pos.x, a.pos.y, col, (1.5 + a.flash * 2.5) * lit, a.kind === 'heavy' ? 4.4 : 3.2);
     });
     for (let v = this.list.length * TRAIL * 2; v < MAX * TRAIL * 2; v++) this.pos.setXYZ(v, 0, 0, 0);
