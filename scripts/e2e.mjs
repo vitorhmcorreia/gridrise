@@ -88,6 +88,11 @@ async function desktop() {
   await page.keyboard.press('KeyR');
   ok((await state(page)).phase === 'intro' && (await page.locator('.card').count()) === 0, 'R tries again without showing the card');
   await inPhase(page, 'play');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await inPhase(page, 'play');
+  await page.waitForTimeout(400);
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('.hud')).opacity === '1'), 'the score and clock are there after trying again from the pause menu');
 
   await playOut(page);
   await page.getByRole('button', { name: 'Next' }).waitFor({ timeout: SLOW ? 60000 : 8000 });

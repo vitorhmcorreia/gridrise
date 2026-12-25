@@ -188,8 +188,10 @@ export class Game {
     this.ui.touch = this.input.touch;
     this.coach = level.id === '1-1' && !this.save.data.hints.includes('coach') ? new Coach(this.input.touch) : null;
     this.ui.startHud(level, this.sim, run.score);
-    if (quick) this.ui.hide();
-    else this.ui.intro(level, { hint, endless: run.kind === 'level' ? false : run.kind, wait: this.wait });
+    if (quick) {
+      this.ui.hide();
+      this.ui.setHud(true);
+    } else this.ui.intro(level, { hint, endless: run.kind === 'level' ? false : run.kind, wait: this.wait });
     this.fit();
   }
 
