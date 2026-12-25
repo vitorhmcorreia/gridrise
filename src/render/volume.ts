@@ -49,7 +49,7 @@ export class Volume {
         vertexShader: `uniform vec2 uSpan; varying vec2 vP; void main(){ vP = (position.xy+.5)*uSpan; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
         fragmentShader: /* glsl */ `${NOISE}
           uniform vec2 uSpan, uOrigin; uniform float uReach, uGhost, uTime; uniform vec3 uA, uB; varying vec2 vP;
-          void main(){ vec2 q = min(vP, uSpan-vP); float e = min(q.x,q.y); float rim = exp(-e*7.); float mesh = max(gridLine(vP.x,.06), gridLine(vP.y,.06));
+          void main(){ vec2 q = min(vP, uSpan-vP); float e = max(min(q.x,q.y), 0.); float rim = exp(-e*7.); float mesh = max(gridLine(vP.x,.06), gridLine(vP.y,.06));
             if(uGhost > .5){ float s = smoothstep(.4,.6,fract((vP.x+vP.y)*.5 - uTime*.8)); gl_FragColor = vec4(uA*(.07 + .07*s + rim*.55 + mesh*.08), 1.); return; }
             vec2 o = abs(vP-uOrigin); float dm = o.x+o.y; if(dm > uReach) discard; float front = exp(-(uReach-dm)*1.6); vec3 c = mix(uA, uB, step(uOrigin.x, vP.x));
             float fl = .85+.15*sin(uTime*50.+dm*4.); gl_FragColor = vec4(c*(.2 + mesh*.3 + front*2.6 + rim*.6)*fl + vec3(1.)*front*front*.9, 1.); }`,
@@ -113,7 +113,7 @@ export class Volume {
           uniform vec3 uLo, uHi, uFull, uGrid, uFloor, uRim; uniform vec4 uBalls[16]; uniform vec3 uBallColors[16]; uniform int uBallCount; uniform float uBeat, uTime, uRise, uHot; varying vec3 vP, vN;
           void main(){ vec3 an = abs(vN); vec2 p = an.x > .5 ? vP.zy : an.y > .5 ? vP.xz : vP.xy; vec2 lo = an.x > .5 ? uLo.zy : an.y > .5 ? uLo.xz : uLo.xy; vec2 hi = an.x > .5 ? uHi.zy : an.y > .5 ? uHi.xz : uHi.xy;
             float line = max(gridLine(p.x, .05), gridLine(p.y, .05)), major = max(gridLine(p.x/3., .025), gridLine(p.y/3., .025));
-            vec3 col = uFloor*(an.y > .5 ? 1.5 : .9) + uGrid*(line*.2 + major*(.34+.14*uBeat)); vec2 q = min(p-lo, hi-p); float e = min(q.x,q.y); col += uRim*(exp(-e*1.3)*.22 + uHot*.5*exp(-e*.35));
+            vec3 col = uFloor*(an.y > .5 ? 1.5 : .9) + uGrid*(line*.2 + major*(.34+.14*uBeat)); vec2 q = min(p-lo, hi-p); float e = max(min(q.x,q.y), 0.); col += uRim*(exp(-e*1.3)*.22 + uHot*.5*exp(-e*.35));
             // Each ball throws a marker on every wall it faces: three shadows fix a point in space.
             for(int i=0;i<16;i++){ if(i>=uBallCount) break; vec3 b = uBalls[i].xyz; if(any(lessThan(b,uLo)) || any(greaterThan(b,uHi))) continue; vec2 bp = an.x > .5 ? b.zy : an.y > .5 ? b.xz : b.xy; float gap = abs(dot(vP-b, vN)); vec2 d = p-bp; float r = length(d);
               float k = uBalls[i].w/(1.+gap*.13); col += uBallColors[i]*k*(exp(-r*r*.42)*.6 + (1.-smoothstep(.04,.13,abs(r-.62)))*1.1 + exp(-min(abs(d.x),abs(d.y))*16.)*exp(-r*.28)*.3); }
@@ -137,7 +137,7 @@ export class Volume {
           uniform vec3 uS, uCol, uDir, uBase; uniform vec3 uWin[3]; uniform float uTime, uAt, uSeed, uBeat, uLift; varying vec3 vP, vN;
           void main(){ float t = uTime-uAt; vec3 an = abs(vN); vec2 p = an.x>.5 ? vP.zy : an.y>.5 ? vP.xz : vP.xy; vec2 s = an.x>.5 ? uS.zy : an.y>.5 ? uS.xz : uS.xy;
             float along = dot(vP, abs(uDir)); if(uDir.x+uDir.y+uDir.z < 0.) along = dot(uS,abs(uDir)) - along; float sweep = t*30. - along; if(sweep < 0.) discard;
-            float hot = exp(-sweep*.6)*exp(-t*1.2) + exp(-t*3.)*.3; vec2 q = min(p, s-p); float e = min(q.x,q.y);
+            float hot = exp(-sweep*.6)*exp(-t*1.2) + exp(-t*3.)*.3; vec2 q = min(p, s-p); float e = max(min(q.x,q.y), 0.);
             vec2 g = p*vec2(1.7,1.7); vec2 id = floor(g), f = fract(g); float h = hash21(id+uSeed+an.xy*31.); float win = step(.58,h)*step(.2,f.x)*step(f.x,.8)*step(.3,f.y)*step(f.y,.7); win = mix(win, .1, smoothstep(.4,1.,fwidth(g.x)+fwidth(g.y)));
             float top = step(.5, an.y); vec3 c = uBase*(.16+.1*top) + uWin[int(h*9.)%3]*win*(1.-top)*(.16+.1*uBeat+uLift*.7) + uCol*(exp(-e*6.)*.16 + hot*.9); gl_FragColor = vec4(c, .3 + .1*top + uLift*.3); }`,
       });

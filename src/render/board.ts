@@ -123,7 +123,7 @@ export class Board {
             col += mix(uGrid, uRim, clamp(energy,0.,1.))*energy*(line*1.6+.08);
             col += f.rgb*(.16 + line*1.25);
             // Soft inner glow along the outer edge, so the arena reads as one lit object.
-            vec2 q = min(vP, uSize-vP); float edge = exp(-min(q.x,q.y)*1.1); col += uRim*edge*.12;
+            vec2 q = min(vP, uSize-vP); float edge = exp(-max(min(q.x,q.y),0.)*1.1); col += uRim*edge*.12;
             float sweep = exp(-abs((vP.x+vP.y) - uRise*(uSize.x+uSize.y+12.) + 6.)*.7); col *= smoothstep(-1.,1., uRise*(uSize.x+uSize.y+12.) - (vP.x+vP.y)); col += uRim*sweep*(line*2.+.3)*step(uRise,.999);
             col *= mix(.25, 1., open); gl_FragColor = vec4(col, 1.); }`,
       }),
@@ -163,7 +163,7 @@ export class Board {
               col = uBase*(.32+.3*(vL.z/max(vS.z,.1))) * (abs(vN.x)>.5 ? .55 : 1.1);
               col += wc*win*lit*blink*(abs(vN.x)>.5 ? .6 : 1.)*(.6+.6*hsh)*(1.+uLift*.7);
               float te = vS.z - vL.z; col += uRim*smoothstep(.09,.0,te)*.5*(1.+fresh*3.);
-              col += uFog*exp(-vL.z*1.8)*.35; }
+              col += uFog*exp(-max(vL.z,0.)*1.8)*.35; }
             col += light*(.32 + .3*step(vN.z,.5)); col += uRim*fresh*.35; gl_FragColor = vec4(col, 1.); }`,
       }),
     );
