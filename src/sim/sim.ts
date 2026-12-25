@@ -1,0 +1,650 @@
+import { Rng } from '../core/rng';
+import {
+  Cell,
+  type Axis,
+  type Ball,
+  type BallKind,
+  type Cut,
+  type CutHalf,
+  type LevelBonus,
+  type LevelConfig,
+  type Pickup,
+  type SimEvent,
+} from './types';
+
+export const STEP = 1 / 120;
+export const MAX_BALLS = 16;
+export const MAX_MULT = 5;
+
+const NEAR = 0.6;
+const EPS = 1e-4;
+const FLICKER_LIT = 2.3;
+const FLICKER_DARK = 1.3;
+const SURGE_GAIN = 1.09;
+const SURGE_MAX = 1.9;
+const HUNTER_TURN = 2.6;
+export const FREEZE_TIME = 5;
+export const OVERCLOCK_TIME = 9;
+
+const RADIUS: Record<BallKind, number> = {
+  ion: 0.46,
+  surge: 0.42,
+  flicker: 0.46,
+  heavy: 0.95,
+  hunter: 0.46,
+  splitter: 0.5,
+};
+const SPEED: Record<BallKind, number> = {
+  ion: 1,
+  surge: 0.8,
+  flicker: 1,
+  heavy: 0.62,
+  hunter: 0.86,
+  splitter: 0.95,
+};
+
+/**
+ * The whole game rule set, for both arenas. It is pure data in and data out: no DOM, no clock,
+ * no Math.random. A flat arena is simply a volume that is one cell deep.
+ */
+export class Sim {
+  readonly w: number;
+  readonly h: number;
+  readonly d: number;
+  readonly flat: boolean;
+  cells: Uint8Array;
+  balls: Ball[] = [];
+  cut: Cut | null = null;
+  pickups: Pickup[] = [];
+  freeze = 0;
+  overclock = 0;
+  shield = 0;
+  timeLeft: number;
+  elapsed = 0;
+  lives: number;
+  hits = 0;
+  cuts = 0;
+  score = 0;
+  mult = 1;
+  captured = 0;
+  total = 0;
+  regions = 1;
+  /** Cells gained by the most recent cut, for the end-of-level medal. */
+  status: 'play' | 'won' | 'lost' = 'play';
+  events: SimEvent[] = [];
+  private rng: Rng;
+  private nextId = 1;
+  private pickupClock: number;
+  /** Scratch space for flood fills, shared by all of them. */
+  private mark: Int32Array;
+  private stack: Int32Array;
+  /** Region id of each open cell after the last flood (0 = none). */
+  region: Int32Array;
+
+  constructor(readonly cfg: LevelConfig, init = true) {
+    this.w = cfg.w;
+    this.h = cfg.h;
+    this.d = cfg.d;
+    this.flat = cfg.d === 1;
+    const n = cfg.w * cfg.h * cfg.d;
+    this.cells = new Uint8Array(n);
+    this.mark = new Int32Array(n);
+    this.stack = new Int32Array(n);
+    this.region = new Int32Array(n);
+    this.timeLeft = cfg.time;
+    this.lives = cfg.lives;
+    this.rng = new Rng(cfg.seed);
+    this.pickupClock = (cfg.pickupEvery ?? 12) * 0.55;
+    if (!init) return;
+    for (const [x, y, bw, bh] of cfg.blocks ?? []) {
+      for (let j = y; j < y + bh; j++) for (let i = x; i < x + bw; i++) this.cells[this.idx(i, j, 0)] = Cell.Block;
+    }
+    this.total = this.cells.reduce((a, c) => a + (c === Cell.Open ? 1 : 0), 0);
+    cfg.balls.forEach((k) => this.spawnBall(k));
+    this.flood();
+  }
+
+  idx(x: number, y: number, z: number): number {
+    return x + this.w * (y + this.h * z);
+  }
+  xyz(i: number): [number, number, number] {
+    const x = i % this.w;
+    const y = Math.floor(i / this.w) % this.h;
+    return [x, y, Math.floor(i / (this.w * this.h))];
+  }
+  get pct(): number {
+    return this.total ? this.captured / this.total : 0;
+  }
+  dim(a: Axis): number {
+    return a === 0 ? this.w : a === 1 ? this.h : this.d;
+  }
+
+  clone(): Sim {
+    const s = new Sim(this.cfg, false);
+    s.cells = this.cells.slice();
+    s.region = this.region.slice();
+    s.balls = this.balls.map((b) => ({ ...b, p: [...b.p], v: [...b.v] }));
+    s.cut = this.cut && {
+      ...this.cut,
+      origin: [...this.cut.origin],
+      halves: this.cut.halves.map((h) => ({ ...h })),
+    };
+    s.pickups = this.pickups.map((p) => ({ ...p }));
+    s.freeze = this.freeze;
+    s.overclock = this.overclock;
+    s.shield = this.shield;
+    s.timeLeft = this.timeLeft;
+    s.elapsed = this.elapsed;
+    s.lives = this.lives;
+    s.hits = this.hits;
+    s.cuts = this.cuts;
+    s.score = this.score;
+    s.mult = this.mult;
+    s.captured = this.captured;
+    s.total = this.total;
+    s.regions = this.regions;
+    s.status = this.status;
+    s.nextId = this.nextId;
+    s.pickupClock = this.pickupClock;
+    s.rng = new Rng(this.rng.state);
+    return s;
+  }
+
+  drain(): SimEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  // ---------------------------------------------------------------- balls
+
+  private spawnBall(kind: BallKind): void {
+    const r = RADIUS[kind];
+    const speed = this.cfg.speed * SPEED[kind];
+    for (let tries = 0; tries < 500; tries++) {
+      const p: [number, number, number] = [
+        this.rng.range(r + 0.5, this.w - r - 0.5),
+        this.rng.range(r + 0.5, this.h - r - 0.5),
+        this.flat ? 0.5 : this.rng.range(r + 0.5, this.d - r - 0.5),
+      ];
+      if (this.overlaps(p, r, Cell.Block)) continue;
+      const clear = this.balls.every((b) => dist(b.p, p) > b.r + r + (tries < 250 ? 4 : 0.2));
+      if (!clear) continue;
+      this.balls.push({
+        id: this.nextId++,
+        kind,
+        r,
+        p,
+        v: [speed * this.rng.sign(), speed * this.rng.sign(), this.flat ? 0 : speed * this.rng.sign()],
+        speed,
+        boost: 1,
+        phase: this.rng.range(0, FLICKER_LIT),
+        dark: false,
+      });
+      return;
+    }
+    throw new Error(`no room to place a ${kind}`);
+  }
+
+  /** Does the box around `p` touch a cell in the given state? */
+  private overlaps(p: readonly number[], r: number, state: number): boolean {
+    return this.find(p, r, (c) => c === state) >= 0;
+  }
+
+  private find(p: readonly number[], r: number, test: (c: number) => boolean): number {
+    const x0 = Math.max(0, Math.floor(p[0]! - r + EPS));
+    const x1 = Math.min(this.w - 1, Math.floor(p[0]! + r - EPS));
+    const y0 = Math.max(0, Math.floor(p[1]! - r + EPS));
+    const y1 = Math.min(this.h - 1, Math.floor(p[1]! + r - EPS));
+    const z0 = this.flat ? 0 : Math.max(0, Math.floor(p[2]! - r + EPS));
+    const z1 = this.flat ? 0 : Math.min(this.d - 1, Math.floor(p[2]! + r - EPS));
+    for (let z = z0; z <= z1; z++)
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) {
+          const i = this.idx(x, y, z);
+          if (test(this.cells[i]!)) return i;
+        }
+    return -1;
+  }
+
+  private moveBall(b: Ball, dt: number): void {
+    const axes = this.flat ? 2 : 3;
+    for (let a = 0 as Axis; a < axes; a++) {
+      const from = b.p[a];
+      const step = b.v[a] * b.boost * dt;
+      let to = from + step;
+      const size = this.dim(a);
+      let blocked = false;
+      if (to - b.r < 0) {
+        to = b.r;
+        blocked = true;
+      } else if (to + b.r > size) {
+        to = size - b.r;
+        blocked = true;
+      } else {
+        b.p[a] = to;
+        const hit = this.find(b.p, b.r, (c) => c >= Cell.Wall);
+        if (hit >= 0) {
+          const c = this.xyz(hit)[a];
+          to = step > 0 ? c - b.r : c + 1 + b.r;
+          // Never let the correction push a ball further than it came.
+          if (Math.abs(to - from) > Math.abs(step) + 0.05) to = from;
+          blocked = true;
+        }
+      }
+      b.p[a] = to;
+      if (!blocked) continue;
+      const dir = Math.sign(step) || 1;
+      b.v[a] = -dir * Math.abs(b.v[a]);
+      if (b.kind === 'surge') b.boost = Math.min(SURGE_MAX, b.boost * SURGE_GAIN);
+      const at: [number, number, number] = [...b.p];
+      at[a] += dir * b.r;
+      this.events.push({ t: 'bounce', ball: b.id, kind: b.kind, p: at, axis: a, dir });
+    }
+  }
+
+  private steerHunter(b: Ball, dt: number): void {
+    const cut = this.cut;
+    if (!cut) return;
+    let best = Infinity;
+    let goal: number[] | null = null;
+    for (const h of cut.halves) {
+      if (h.state !== 'growing') continue;
+      for (let k = 0; k < h.grown; k++) {
+        const c = this.xyz(h.cells[k]!);
+        const q = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+        const dd = dist(b.p, q);
+        if (dd < best) {
+          best = dd;
+          goal = q;
+        }
+      }
+    }
+    if (!goal || best < 0.2) return;
+    const n = this.flat ? 2 : 3;
+    const mag = b.speed * Math.sqrt(n);
+    let len = 0;
+    for (let a = 0; a < n; a++) {
+      b.v[a]! += ((goal[a]! - b.p[a]!) / best) * mag * HUNTER_TURN * dt;
+      len += b.v[a]! ** 2;
+    }
+    len = Math.sqrt(len);
+    for (let a = 0; a < n; a++) {
+      b.v[a]! *= mag / len;
+      // Keep every axis moving, so a hunter can't settle into a dull straight line.
+      const min = mag * 0.22;
+      if (Math.abs(b.v[a]!) < min) b.v[a] = min * (Math.sign(b.v[a]!) || 1);
+    }
+  }
+
+  private collideBalls(): void {
+    const n = this.flat ? 2 : 3;
+    for (let i = 0; i < this.balls.length; i++)
+      for (let j = i + 1; j < this.balls.length; j++) {
+        const a = this.balls[i]!;
+        const b = this.balls[j]!;
+        if (dist(a.p, b.p) >= a.r + b.r) continue;
+        let axis = 0;
+        for (let k = 1; k < n; k++) if (Math.abs(a.p[k]! - b.p[k]!) > Math.abs(a.p[axis]! - b.p[axis]!)) axis = k;
+        const s = a.p[axis]! >= b.p[axis]! ? 1 : -1;
+        const closing = (a.v[axis]! - b.v[axis]!) * s < 0;
+        a.v[axis] = Math.abs(a.v[axis]!) * s;
+        b.v[axis] = -Math.abs(b.v[axis]!) * s;
+        if (closing)
+          this.events.push({
+            t: 'clack',
+            p: [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2, (a.p[2] + b.p[2]) / 2],
+          });
+      }
+  }
+
+  // ---------------------------------------------------------------- cuts
+
+  /** Can a wall start here? Returns the reason it can't, or null. */
+  canCut(x: number, y: number, z: number): 'busy' | 'solid' | 'ball' | null {
+    if (this.status !== 'play' || this.cut) return 'busy';
+    if (x < 0 || y < 0 || z < 0 || x >= this.w || y >= this.h || z >= this.d) return 'solid';
+    if (this.cells[this.idx(x, y, z)] !== Cell.Open) return 'solid';
+    for (const b of this.balls) {
+      if (b.dark) continue;
+      const dz = this.flat ? 0 : Math.abs(b.p[2] - z - 0.5);
+      if (Math.abs(b.p[0] - x - 0.5) < b.r + 0.5 && Math.abs(b.p[1] - y - 0.5) < b.r + 0.5 && dz < b.r + 0.5) return 'ball';
+    }
+    return null;
+  }
+
+  /** Cells a wall from here would cover, split into halves. Also used for the aim preview. */
+  plan(normal: Axis, x: number, y: number, z: number): CutHalf[] {
+    const origin = this.idx(x, y, z);
+    const inPlane = ([0, 1, 2] as Axis[]).filter((a) => a !== normal && this.dim(a) > 1);
+    const split = inPlane[0]!;
+    // Flat walls are two independent halves, as in the original. In a volume the sheet is
+    // one piece, so that every region stays a clean box that can be read at a glance.
+    const make = (cells: number[], di: number[]): CutHalf => ({
+      cells,
+      dist: di,
+      grown: 0,
+      reach: 0,
+      maxDist: di[di.length - 1] ?? 0,
+      state: 'growing',
+      near: false,
+    });
+    const strides = [1, this.w, this.w * this.h];
+    const o = [x, y, z][split]!;
+    const queue = [origin];
+    const dists = [0];
+    this.mark.fill(0);
+    this.mark[origin] = 1;
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q]!;
+      const c = this.xyz(i);
+      for (const a of inPlane)
+        for (const s of [-1, 1]) {
+          const k = c[a] + s;
+          if (k < 0 || k >= this.dim(a)) continue;
+          const j = i + s * strides[a]!;
+          if (this.mark[j] || this.cells[j] !== Cell.Open) continue;
+          this.mark[j] = 1;
+          queue.push(j);
+          dists.push(dists[q]! + 1);
+        }
+    }
+    if (!this.flat) return [make(queue, dists)];
+    const lo: [number[], number[]] = [[], []];
+    const hi: [number[], number[]] = [[], []];
+    queue.forEach((i, q) => {
+      const side = this.xyz(i)[split] < o ? lo : hi;
+      side[0].push(i);
+      side[1].push(dists[q]!);
+    });
+    return [lo, hi].filter((s) => s[0].length).map((s) => make(s[0], s[1]));
+  }
+
+  startCut(normal: Axis, x: number, y: number, z: number): 'busy' | 'solid' | 'ball' | null {
+    const no = this.canCut(x, y, z);
+    if (no) return no;
+    this.cuts++;
+    this.cut = { id: this.cuts, normal, origin: [x, y, z], halves: this.plan(normal, x, y, z), age: 0 };
+    this.events.push({ t: 'cutStart', normal, p: [x + 0.5, y + 0.5, z + 0.5] });
+    return null;
+  }
+
+  private growCut(dt: number): void {
+    const cut = this.cut;
+    if (!cut) return;
+    cut.age += dt;
+    const speed = this.cfg.build * (this.overclock > 0 ? 2 : 1);
+    cut.halves.forEach((h, k) => {
+      if (h.state !== 'growing') return;
+      h.reach += speed * dt;
+      while (h.grown < h.cells.length && h.dist[h.grown]! <= h.reach) this.cells[h.cells[h.grown++]!] = Cell.Build;
+      if (h.grown === h.cells.length && h.reach >= h.maxDist + 0.5) this.finishHalf(cut, k);
+    });
+  }
+
+  private finishHalf(cut: Cut, k: number): void {
+    const h = cut.halves[k]!;
+    h.state = 'done';
+    for (const i of h.cells) this.cells[i] = Cell.Wall;
+    // A dark flicker may be sitting inside the new wall: slide it out along the normal.
+    for (const b of this.balls) {
+      if (!b.dark || !this.overlaps(b.p, b.r, Cell.Wall)) continue;
+      const a = cut.normal;
+      const lo = cut.origin[a] - b.r - EPS;
+      const hi = cut.origin[a] + 1 + b.r + EPS;
+      const order = b.v[a] < 0 ? [lo, hi] : [hi, lo];
+      for (const p of order) {
+        const q: [number, number, number] = [...b.p];
+        q[a] = p;
+        if (p - b.r < 0 || p + b.r > this.dim(a) || this.find(q, b.r, (c) => c >= Cell.Wall) >= 0) continue;
+        b.p = q;
+        break;
+      }
+    }
+    this.events.push({ t: 'halfDone', half: k, normal: cut.normal, cells: h.cells, origin: cut.origin });
+    if (h.near) {
+      const points = 100 * this.balls.length * this.mult;
+      this.score += points;
+      const c = this.xyz(h.cells[h.cells.length >> 1]!);
+      this.events.push({ t: 'near', p: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], points });
+    }
+    this.capture(cut);
+  }
+
+  private checkHits(): void {
+    const cut = this.cut;
+    if (!cut) return;
+    for (const b of this.balls) {
+      if (b.dark) continue;
+      const near = this.find(b.p, b.r + NEAR, (c) => c === Cell.Build);
+      if (near < 0) continue;
+      const hit = this.find(b.p, b.r, (c) => c === Cell.Build);
+      const touched = hit >= 0 ? hit : near;
+      const h = cut.halves.findIndex((x) => x.state === 'growing' && x.cells.includes(touched));
+      if (h < 0) continue;
+      if (hit < 0) {
+        cut.halves[h]!.near = true;
+        continue;
+      }
+      this.breakHalf(cut, h, b, hit);
+      if (this.status !== 'play' || !this.cut) return;
+    }
+  }
+
+  private breakHalf(cut: Cut, k: number, b: Ball, cell: number): void {
+    const h = cut.halves[k]!;
+    h.state = 'broken';
+    const lost = h.cells.slice(0, h.grown);
+    for (const i of lost) this.cells[i] = Cell.Open;
+    const c = this.xyz(cell);
+    const p: [number, number, number] = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+    const shielded = this.shield > 0;
+    b.v[cut.normal] = Math.abs(b.v[cut.normal]) * (b.p[cut.normal] < c[cut.normal] + 0.5 ? -1 : 1);
+    this.events.push({ t: 'halfBroken', half: k, normal: cut.normal, cells: lost, p, shielded, ball: b.id });
+    if (shielded) this.shield--;
+    else {
+      this.lives--;
+      this.hits++;
+      this.mult = 1;
+      if (b.kind === 'splitter') this.splitBall(b);
+    }
+    if (this.lives <= 0) {
+      this.status = 'lost';
+      this.events.push({ t: 'lost', reason: 'lives' });
+      return;
+    }
+    this.capture(cut);
+  }
+
+  private splitBall(b: Ball): void {
+    if (this.balls.length >= MAX_BALLS) return;
+    b.kind = 'ion';
+    b.r = RADIUS.ion;
+    const twin: Ball = { ...b, id: this.nextId++, p: [...b.p], v: [-b.v[0], b.v[1], -b.v[2]] };
+    this.balls.push(twin);
+    this.events.push({ t: 'split', ball: twin.id, p: [...b.p] });
+  }
+
+  // ---------------------------------------------------------------- capture
+
+  /** Label every region a ball can reach. Growing walls count as open ground. */
+  private flood(): void {
+    this.region.fill(0);
+    let regions = 0;
+    const strides = [1, this.w, this.w * this.h];
+    const dims = [this.w, this.h, this.d];
+    for (const b of this.balls) {
+      const start = this.find(b.p, b.r, (c) => c <= Cell.Build);
+      if (start < 0 || this.region[start]) continue;
+      regions++;
+      let top = 0;
+      this.stack[top++] = start;
+      this.region[start] = regions;
+      while (top) {
+        const i = this.stack[--top]!;
+        const c = this.xyz(i);
+        for (let a = 0; a < 3; a++)
+          for (let s = -1; s <= 1; s += 2) {
+            const k = c[a]! + s;
+            if (k < 0 || k >= dims[a]!) continue;
+            const j = i + s * strides[a]!;
+            if (this.region[j] || this.cells[j]! > Cell.Build) continue;
+            this.region[j] = regions;
+            this.stack[top++] = j;
+          }
+      }
+    }
+    this.regions = regions;
+  }
+
+  private capture(cut: Cut): void {
+    const before = this.regions;
+    this.flood();
+    const filled: number[] = [];
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i]! <= Cell.Build && !this.region[i]) {
+        // An unfinished half swallowed by the captured area is simply finished for free.
+        filled.push(i);
+        this.cells[i] = Cell.Fill;
+      }
+    }
+    for (const h of cut.halves)
+      if (h.state === 'growing' && this.cells[h.cells[0]!] === Cell.Fill) {
+        h.state = 'done';
+        for (const i of h.cells) if (this.cells[i] === Cell.Fill) this.cells[i] = Cell.Wall;
+      }
+    const was = this.captured;
+    let now = 0;
+    for (const c of this.cells) if (c === Cell.Wall || c === Cell.Fill) now++;
+    this.captured = now;
+    const gain = now - was;
+    if (gain > 0 && filled.length) {
+      const points = Math.round(gain * 10 * this.balls.length * this.mult * (this.flat ? 1 : 0.2));
+      this.score += points;
+      this.events.push({
+        t: 'capture',
+        cells: filled,
+        gain: gain / this.total,
+        points,
+        mult: this.mult,
+        pct: this.pct,
+        origin: cut.origin,
+        normal: cut.normal,
+      });
+      this.mult = Math.min(MAX_MULT, this.mult + 1);
+    }
+    if (this.regions > before) {
+      const points = 250 * (this.regions - before) * this.mult;
+      this.score += points;
+      this.events.push({ t: 'isolate', regions: this.regions, points });
+    }
+    this.takePickups();
+    if (cut.halves.every((h) => h.state !== 'growing')) this.cut = null;
+    if (this.status === 'play' && this.pct >= this.cfg.target) {
+      this.status = 'won';
+      this.cut = null;
+      // Halves still in flight when the level is won stay as scenery, never as Build cells.
+      for (let i = 0; i < this.cells.length; i++) if (this.cells[i] === Cell.Build) this.cells[i] = Cell.Open;
+      this.events.push({ t: 'won' });
+    }
+  }
+
+  // ---------------------------------------------------------------- pickups
+
+  private takePickups(): void {
+    this.pickups = this.pickups.filter((p) => {
+      if (this.cells[p.cell]! < Cell.Wall) return true;
+      this.events.push({ t: 'pickupTake', pickup: p });
+      if (p.kind === 'freeze') this.freeze = FREEZE_TIME;
+      else if (p.kind === 'overclock') this.overclock = OVERCLOCK_TIME;
+      else if (p.kind === 'shield') this.shield = Math.min(2, this.shield + 1);
+      else if (p.kind === 'life') this.lives++;
+      else this.score += 2500;
+      return false;
+    });
+  }
+
+  private stepPickups(dt: number): void {
+    this.pickups = this.pickups.filter((p) => {
+      p.age += dt;
+      if (p.age < p.life) return true;
+      this.events.push({ t: 'pickupExpire', pickup: p });
+      return false;
+    });
+    const kinds = this.cfg.pickups;
+    if (!kinds?.length) return;
+    this.pickupClock -= dt;
+    if (this.pickupClock > 0 || this.pickups.length >= 2) return;
+    this.pickupClock = this.cfg.pickupEvery ?? 12;
+    for (let tries = 0; tries < 40; tries++) {
+      const i = this.rng.int(this.cells.length);
+      if (this.cells[i] !== Cell.Open) continue;
+      const c = this.xyz(i);
+      const pickup: Pickup = {
+        id: this.nextId++,
+        kind: this.rng.pick(kinds),
+        cell: i,
+        p: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5],
+        age: 0,
+        life: 14,
+      };
+      this.pickups.push(pickup);
+      this.events.push({ t: 'pickupSpawn', pickup });
+      return;
+    }
+  }
+
+  // ---------------------------------------------------------------- main step
+
+  step(dt = STEP): void {
+    if (this.status !== 'play') return;
+    this.elapsed += dt;
+    this.timeLeft -= dt;
+    if (this.timeLeft <= 0) {
+      this.timeLeft = 0;
+      this.status = 'lost';
+      this.events.push({ t: 'lost', reason: 'time' });
+      return;
+    }
+    for (const key of ['freeze', 'overclock'] as const) {
+      if (this[key] <= 0) continue;
+      this[key] -= dt;
+      if (this[key] <= 0) {
+        this[key] = 0;
+        this.events.push({ t: 'effectEnd', effect: key });
+      }
+    }
+    const bdt = dt * (this.freeze > 0 ? 0.3 : 1);
+    this.growCut(dt);
+    if (this.status !== 'play') return;
+    for (const b of this.balls) {
+      if (b.kind === 'flicker') {
+        b.phase += bdt;
+        const dark = b.phase % (FLICKER_LIT + FLICKER_DARK) > FLICKER_LIT;
+        if (dark !== b.dark) {
+          b.dark = dark;
+          this.events.push({ t: 'flicker', ball: b.id, dark });
+        }
+      } else if (b.kind === 'surge') b.boost = Math.max(1, b.boost - 0.12 * bdt);
+      else if (b.kind === 'hunter') this.steerHunter(b, bdt);
+      this.moveBall(b, bdt);
+    }
+    this.collideBalls();
+    this.checkHits();
+    if (this.status === 'play') this.stepPickups(dt);
+  }
+
+  /** End-of-level bonus. As in the original, it pays most for one greedy last cut. */
+  bonus(): LevelBonus {
+    const n = this.balls.length;
+    const p = this.pct * 100;
+    const efficiency = Math.round((Math.max(0, p - 80) * 100 + Math.max(0, p - 90) * 250) * n);
+    const time = Math.floor(this.timeLeft) * 10 * n;
+    const lives = this.lives * 500;
+    return { efficiency, time, lives, total: efficiency + time + lives };
+  }
+}
+
+function dist(a: readonly number[], b: readonly number[]): number {
+  return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+}

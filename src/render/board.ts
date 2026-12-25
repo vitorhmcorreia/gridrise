@@ -1,0 +1,414 @@
+import {
+  BoxGeometry,
+  Color,
+  DataTexture,
+  DynamicDrawUsage,
+  Group,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Mesh,
+  NearestFilter,
+  PlaneGeometry,
+  RGBAFormat,
+  ShaderMaterial,
+  UnsignedByteType,
+  type IUniform,
+} from 'three';
+import type { Sim } from '../sim/sim';
+import { Cell, type CutHalf, type SimEvent } from '../sim/types';
+import { Rng } from '../core/rng';
+import { Field } from './field';
+import { G, NOISE } from './shared';
+import { DANGER, HALF_COLORS, type Theme } from './themes';
+
+const MAX_LOTS = 700;
+const MAX_BEAMS = 200;
+
+interface Lot {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  seed: number;
+  from: number;
+  to: number;
+  at: number;
+}
+interface Beam {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  col: Color;
+  mode: number;
+  at: number;
+}
+/** Beam looks, decided in the shader. */
+const Mode = { Wall: 0, Growing: 1, Broken: 2, Block: 3, Frame: 4 } as const;
+
+function boxInstances(attrs: Record<string, number>, max: number) {
+  const box = new BoxGeometry(1, 1, 1);
+  const geo = new InstancedBufferGeometry();
+  geo.index = box.index;
+  for (const k of ['position', 'normal', 'uv']) geo.setAttribute(k, box.getAttribute(k));
+  const attr: Record<string, InstancedBufferAttribute> = {};
+  for (const [name, size] of Object.entries(attrs)) {
+    const a = new InstancedBufferAttribute(new Float32Array(max * size), size);
+    a.setUsage(DynamicDrawUsage);
+    geo.setAttribute(name, a);
+    attr[name] = a;
+  }
+  geo.instanceCount = 0;
+  return { geo, attr };
+}
+
+/** The flat arena: a rippling light floor, walls of light, and the city that captures raise. */
+export class Board {
+  readonly group = new Group();
+  readonly field: Field;
+  private cellTex: DataTexture;
+  private cellData: Uint8Array;
+  private lots: Lot[] = [];
+  private beams: Beam[] = [];
+  private live = new Map<number, Beam>();
+  private lotGeo: ReturnType<typeof boxInstances>;
+  private beamGeo: ReturnType<typeof boxInstances>;
+  private rng = new Rng(99);
+  private theme: Theme;
+  private disposables: { dispose(): void }[] = [];
+  private uRise: IUniform<number> = { value: 0 };
+  private uLift: IUniform<number> = { value: 0 };
+
+  constructor(private sim: Sim, theme: Theme) {
+    const { w, h } = sim;
+    this.theme = theme;
+    this.field = new Field(w, h);
+    this.cellData = new Uint8Array(w * h * 4);
+    this.cellTex = new DataTexture(this.cellData, w, h, RGBAFormat, UnsignedByteType);
+    this.cellTex.minFilter = this.cellTex.magFilter = NearestFilter;
+
+    const uniforms = {
+      ...G,
+      uField: { value: this.field.tex },
+      uCells: { value: this.cellTex },
+      uSize: { value: [w, h] },
+      uGrid: { value: theme.grid },
+      uFloor: { value: theme.floor },
+      uRim: { value: theme.rim },
+      uWall: { value: theme.wall },
+      uBase: { value: theme.building },
+      uFog: { value: theme.fog },
+      uWin: { value: theme.windows },
+      uRise: this.uRise,
+      uLift: this.uLift,
+    };
+
+    // Floor ------------------------------------------------------------
+    const floor = new Mesh(
+      new PlaneGeometry(w, h, w * 2, h * 2),
+      new ShaderMaterial({
+        uniforms,
+        vertexShader: /* glsl */ `
+          uniform sampler2D uField; uniform vec2 uSize; varying vec2 vP; varying float vZ;
+          void main(){ vP = position.xy + uSize*.5; vec4 f = texture2D(uField, vP/uSize); vZ = f.a; vec3 p = vec3(vP, f.a*.55 - .02); gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+        fragmentShader: /* glsl */ `${NOISE}
+          uniform sampler2D uField, uCells; uniform vec2 uSize; uniform vec3 uGrid, uFloor, uRim; uniform float uTime, uBeat, uRise; varying vec2 vP; varying float vZ;
+          void main(){ vec2 uv = vP/uSize; vec4 f = texture2D(uField, uv); vec4 cell = texture2D(uCells, uv);
+            vec2 e = vec2(.5)/uSize; vec2 g = vec2(texture2D(uField, uv+vec2(e.x,0.)).a - texture2D(uField, uv-vec2(e.x,0.)).a, texture2D(uField, uv+vec2(0.,e.y)).a - texture2D(uField, uv-vec2(0.,e.y)).a);
+            vec2 p = vP + g*.5; float open = 1. - step(.3, cell.r);
+            float line = max(gridLine(p.x, .055), gridLine(p.y, .055)); float major = max(gridLine(p.x/4., .02), gridLine(p.y/4., .02));
+            float energy = clamp(abs(vZ)*1.5 + length(g)*2.6, 0., 1.6);
+            vec3 col = uFloor*(1.+.35*vnoise(p*.35+uTime*.05));
+            col += uGrid*(line*(.2+.1*uBeat) + major*.24);
+            col += mix(uGrid, uRim, clamp(energy,0.,1.))*energy*(line*1.6+.08);
+            col += f.rgb*(.16 + line*1.25);
+            // Soft inner glow along the outer edge, so the arena reads as one lit object.
+            vec2 q = min(vP, uSize-vP); float edge = exp(-min(q.x,q.y)*1.1); col += uRim*edge*.12;
+            float sweep = exp(-abs((vP.x+vP.y) - uRise*(uSize.x+uSize.y+12.) + 6.)*.7); col *= smoothstep(-1.,1., uRise*(uSize.x+uSize.y+12.) - (vP.x+vP.y)); col += uRim*sweep*(line*2.+.3)*step(uRise,.999);
+            col *= mix(.25, 1., open); gl_FragColor = vec4(col, 1.); }`,
+      }),
+    );
+    floor.frustumCulled = false;
+    this.group.add(floor);
+    this.disposables.push(floor.geometry, floor.material);
+
+    // City ---------------------------------------------------------------
+    this.lotGeo = boxInstances({ iLot: 4, iH: 4 }, MAX_LOTS);
+    const city = new Mesh(
+      this.lotGeo.geo,
+      new ShaderMaterial({
+        uniforms,
+        vertexShader: /* glsl */ `
+          attribute vec4 iLot, iH; uniform float uTime, uLift; varying vec3 vL, vN; varying vec2 vB; varying vec3 vS; varying float vT;
+          float back(float t){ t = clamp(t,0.,1.); float s = 1.3; t -= 1.; return t*t*((s+1.)*t+s)+1.; }
+          void main(){ float t = back((uTime-iH.z)/.75); float h = max(.04, mix(iH.x, iH.y, t)) * (1. + uLift*(.4+fract(iH.w*7.3)*1.1)); vec2 s = iLot.zw - .14;
+            vec3 p = vec3(iLot.xy + iLot.zw*.5 + position.xy*s, (position.z+.5)*h); vN = normal; vS = vec3(s, h);
+            vL = vec3((position.xy+.5)*s, p.z); vB = vec2(iH.w, fract(iH.w*13.7)); vT = uTime-iH.z; vP2 = p.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`.replace('varying float vT;', 'varying float vT; varying vec2 vP2;'),
+        fragmentShader: /* glsl */ `${NOISE}
+          uniform sampler2D uField; uniform vec2 uSize; uniform vec3 uBase, uRim, uFog; uniform vec3 uWin[3]; uniform float uTime, uBeat, uLift; varying vec3 vL, vN, vS; varying vec2 vB, vP2; varying float vT;
+          void main(){ vec3 col; vec3 light = texture2D(uField, vP2/uSize).rgb; float fresh = exp(-max(vT,0.)*1.6);
+            if(vN.z > .5){ vec2 q = min(vL.xy, vS.xy-vL.xy); float e = min(q.x,q.y); float w = fwidth(e); float rim = 1.-smoothstep(.035, .035+w*1.3, abs(e-.05));
+              col = uBase*(.55 + .5*vB.y + vS.z*.12); vec2 r = vL.xy*3.; float vent = step(.72, hash21(floor(r)+vB.x*50.))*step(.2,min(fract(r.x),fract(r.y)))*step(.3,vS.x-.9);
+              col += uBase*vent*1.4; col += mix(uRim, uWin[int(vB.x*2.99)], .55)*rim*(.34+.25*uBeat*step(.6,vB.y)+fresh*2.2); }
+            else { float u = abs(vN.x) > .5 ? vL.y : vL.x; float len = abs(vN.x) > .5 ? vS.y : vS.x; vec2 n = vec2(max(1.,floor(len/.24)), 1.); vec2 g = vec2(u/len*n.x, vL.z/.26);
+              vec2 id = floor(g); vec2 f = fract(g); float win = step(.2,f.x)*step(f.x,.8)*step(.25,f.y)*step(f.y,.78)*step(g.y, floor(vS.z/.26));
+              float hsh = hash21(id + vB.x*91. + vN.xy*17.); float lit = step(.42, hsh); float blink = step(.03, fract(hsh*31. + uTime*.03*hsh));
+              vec3 wc = uWin[int(hash21(vec2(vB.x*37., floor(id.y/3.)))*2.99)];
+              col = uBase*(.32+.3*(vL.z/max(vS.z,.1))) * (abs(vN.x)>.5 ? .75 : 1.1);
+              col += wc*win*lit*blink*(.55+.5*hsh)*(1.+uLift*.7);
+              float te = vS.z - vL.z; col += uRim*smoothstep(.09,.0,te)*.5*(1.+fresh*3.);
+              col += uFog*exp(-vL.z*1.8)*.35; }
+            col += light*(.32 + .3*step(vN.z,.5)); col += uRim*fresh*.35; gl_FragColor = vec4(col, 1.); }`,
+      }),
+    );
+    city.frustumCulled = false;
+    this.group.add(city);
+    this.disposables.push(this.lotGeo.geo, city.material);
+
+    // Beams ----------------------------------------------------------------
+    this.beamGeo = boxInstances({ iRect: 4, iCol: 3, iInfo: 2 }, MAX_BEAMS);
+    const beams = new Mesh(
+      this.beamGeo.geo,
+      new ShaderMaterial({
+        uniforms,
+        vertexShader: /* glsl */ `
+          attribute vec4 iRect; attribute vec3 iCol; attribute vec2 iInfo; uniform float uTime, uRise; varying vec3 vL, vN, vC, vS; varying vec2 vI, vP;
+          void main(){ vec2 s = iRect.zw - iRect.xy; float h = iInfo.x == 3. ? .9 : iInfo.x == 4. ? .5 : .46; float t = uTime - iInfo.y;
+            if(iInfo.x == 0.) h *= 1. + .9*exp(-t*5.)*cos(t*16.); if(iInfo.x == 2.) h *= max(0., 1.-t*2.6); h *= iInfo.x >= 3. ? smoothstep(0.,.35,uRise) : 1.;
+            float inset = iInfo.x == 4. ? 0. : .05; vec2 lo = iRect.xy + inset, hi = iRect.zw - inset; vP = mix(lo, hi, position.xy+.5);
+            vL = vec3((position.xy+.5)*(hi-lo), (position.z+.5)*h); vS = vec3(hi-lo, h); vN = normal; vC = iCol; vI = vec2(iInfo.x, t); gl_Position = projectionMatrix*modelViewMatrix*vec4(vP, vL.z + (iInfo.x==4. ? -.12 : 0.), 1.); }`,
+        fragmentShader: /* glsl */ `${NOISE}
+          uniform sampler2D uField; uniform vec2 uSize; uniform vec3 uWall, uBase, uRim; uniform float uTime, uBeat; varying vec3 vL, vN, vC, vS; varying vec2 vI, vP;
+          void main(){ bool alongX = vS.x > vS.y; float across = alongX ? vL.y : vL.x; float along = alongX ? vL.x : vL.y; float wid = alongX ? vS.y : vS.x; float a = abs(across/wid - .5)*2.;
+            vec3 light = texture2D(uField, clamp(vP/uSize,0.,1.)).rgb; float top = step(.5, vN.z); vec3 col = uBase*.5; int m = int(vI.x+.5);
+            if(m == 1){ float fl = .8+.2*sin(uTime*60.+along*9.); float core = exp(-a*a*7.); col = vC*(core*3.4+.55)*fl; col += vec3(1.)*exp(-a*a*40.)*1.6; if(top<.5) col = vC*1.1*fl; }
+            else if(m == 2){ float n = hash21(floor(vP*6.)+floor(uTime*30.)); col = vC*2.5*step(.45,n)*max(0.,1.-vI.y*2.6); }
+            else if(m == 3){ vec2 q = min(vL.xy, vS.xy-vL.xy); float e = min(q.x,q.y); float h = step(.5, fract((vP.x+vP.y)*.8)); col = uBase*(.5+.45*h); float w = fwidth(e); col += uRim*(1.-smoothstep(.05,.05+w*1.5,abs(e-.07)))*.95*top; if(top<.5) col = uBase*.6 + uRim*smoothstep(.12,.0,vS.z-vL.z)*.7; }
+            else if(m == 4){ col = uRim*(top > .5 ? (1.-smoothstep(.35,.6,a))*(1.5+uBeat*.8)+.12 : .32); }
+            else { vec3 wc = mix(uWall, vC, .35); float core = 1.-smoothstep(.1,.32,a); float edge = smoothstep(.72,.9,a); float pulse = exp(-fract((along - uTime*7.)*.06)*9.);
+              float hot = exp(-vI.y*3.2); col = uBase*.8 + wc*(core*(.75+pulse*1.7+uBeat*.25) + edge*.22); if(top<.5) col = uBase*.5 + wc*(.2+.4*smoothstep(.15,.0,vS.z-vL.z)); col += (vC*2.4+.6)*hot; }
+            col += light*.45; gl_FragColor = vec4(col, 1.); }`,
+      }),
+    );
+    beams.frustumCulled = false;
+    this.group.add(beams);
+    this.disposables.push(this.beamGeo.geo, beams.material);
+
+    // Slab below the board, so it has weight.
+    const slab = new Mesh(
+      new BoxGeometry(w + 1.1, h + 1.1, 0.7),
+      new ShaderMaterial({
+        uniforms,
+        vertexShader: `varying vec3 vN; varying vec3 vP; void main(){ vN = normal; vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+        fragmentShader: `uniform vec3 uBase, uRim, uFloor; varying vec3 vN, vP; void main(){ vec3 c = uFloor*.6; if(vN.z<.5) c = uBase*.5 + uRim*smoothstep(.12,.0,abs(vP.z+.12))*.8; gl_FragColor = vec4(c,1.); }`,
+      }),
+    );
+    slab.position.set(w / 2, h / 2, -0.48);
+    this.group.add(slab);
+    this.disposables.push(slab.geometry, slab.material);
+
+    this.frame();
+    this.syncCells();
+  }
+
+  private frame(): void {
+    const { w, h } = this.sim;
+    const t = 0.34;
+    const c = this.theme.rim;
+    const add = (x0: number, y0: number, x1: number, y1: number, mode: number) => this.beams.push({ x0, y0, x1, y1, col: c, mode, at: -10 });
+    add(-t, -t, w + t, 0, Mode.Frame);
+    add(-t, h, w + t, h + t, Mode.Frame);
+    add(-t, 0, 0, h, Mode.Frame);
+    add(w, 0, w + t, h, Mode.Frame);
+    for (const [x, y, bw, bh] of this.sim.cfg.blocks ?? []) add(x, y, x + bw, y + bh, Mode.Block);
+  }
+
+  /** Attract mode and level loads can start from a board that is already partly captured. */
+  syncCells(): void {
+    const { cells } = this.sim;
+    for (let i = 0; i < cells.length; i++) this.cellData[i * 4] = cells[i]! >= Cell.Wall ? 255 : 0;
+    this.cellTex.needsUpdate = true;
+    this.field.setCells(cells);
+  }
+
+  private static rect(sim: Sim, cells: number[], n: number): [number, number, number, number] {
+    let x0 = 99;
+    let y0 = 99;
+    let x1 = -1;
+    let y1 = -1;
+    for (let i = 0; i < n; i++) {
+      const [x, y] = sim.xyz(cells[i]!);
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + 1);
+      y1 = Math.max(y1, y + 1);
+    }
+    return [x0, y0, x1, y1];
+  }
+
+  /** Rectangle covered by a growing half, at sub-cell precision. */
+  static liveRect(sim: Sim, half: CutHalf, normal: number, origin: readonly number[], index: number): [number, number, number, number] {
+    const r = Board.rect(sim, half.cells, half.cells.length);
+    const a = normal === 0 ? 1 : 0;
+    const o = origin[a]! + 0.5;
+    const reach = half.reach + 0.5;
+    const isLow = index === 0 && sim.xyz(half.cells[0]!)[a]! < origin[a]!;
+    if (isLow) {
+      r[a + 2] = Math.min(r[a + 2]!, o);
+      r[a] = Math.max(r[a]!, o - reach);
+    } else {
+      r[a] = Math.max(r[a]!, o - 0.5);
+      r[a + 2] = Math.min(r[a + 2]!, o + reach);
+    }
+    return r;
+  }
+
+  onEvent(e: SimEvent): void {
+    const { sim } = this;
+    const now = G.uTime.value;
+    if (e.t === 'bounce') {
+      this.field.poke(e.p[0], e.p[1], e.kind === 'heavy' ? -13 : -5, e.kind === 'heavy' ? 2.6 : 1.5);
+    } else if (e.t === 'clack') this.field.poke(e.p[0], e.p[1], -7, 1.6);
+    else if (e.t === 'cutStart') this.field.poke(e.p[0], e.p[1], 9, 1.8);
+    else if (e.t === 'halfDone') {
+      const [x0, y0, x1, y1] = Board.rect(sim, e.cells, e.cells.length);
+      this.beams.push({ x0, y0, x1, y1, col: HALF_COLORS[e.half % 2]!, mode: Mode.Wall, at: now });
+      const end = e.normal === 0 ? [(x0 + x1) / 2, y0 < e.origin[1] ? y0 : y1] : [x0 < e.origin[0] ? x0 : x1, (y0 + y1) / 2];
+      this.field.poke(end[0]!, end[1]!, 12, 2.4);
+      this.syncCells();
+    } else if (e.t === 'halfBroken') {
+      if (e.cells.length) {
+        const [x0, y0, x1, y1] = Board.rect(sim, e.cells, e.cells.length);
+        this.beams.push({ x0, y0, x1, y1, col: DANGER, mode: Mode.Broken, at: now });
+      }
+      this.field.poke(e.p[0], e.p[1], -46, 3.6);
+    } else if (e.t === 'capture') {
+      this.build(e.cells, e.origin, e.normal, now);
+      this.syncCells();
+    }
+  }
+
+  /** Divide newly captured ground into building lots, then let everything grow. */
+  private build(cells: number[], origin: readonly number[], normal: number, now: number): void {
+    const { w } = this.sim;
+    const free = new Set(cells.filter((i) => this.sim.cells[i] === Cell.Fill));
+    for (const i of [...free].sort((a, b) => a - b)) {
+      if (!free.has(i)) continue;
+      const x = i % w;
+      const y = Math.floor(i / w);
+      const wantW = 1 + this.rng.int(3);
+      const wantH = 1 + this.rng.int(3);
+      let lw = 1;
+      while (lw < wantW && x + lw < w && free.has(i + lw)) lw++;
+      let lh = 1;
+      grow: while (lh < wantH) {
+        for (let k = 0; k < lw; k++) if (!free.has(i + lh * w + k)) break grow;
+        lh++;
+      }
+      for (let b = 0; b < lh; b++) for (let a = 0; a < lw; a++) free.delete(i + b * w + a);
+      if (this.lots.length >= MAX_LOTS) break;
+      const d = Math.abs((normal === 0 ? x : y) - origin[normal]!);
+      this.lots.push({ x, y, w: lw, h: lh, seed: this.rng.next(), from: 0, to: 0, at: now + d * 0.028 });
+    }
+    this.regrade(now);
+  }
+
+  /**
+   * Set each building's height. A tower rises towards the camera, so on screen it leans over
+   * whatever lies behind it. Heights are capped by the captured ground behind and outside each
+   * lot, which means the city can never hide a ball or the spot where the player is aiming.
+   */
+  private regrade(now: number): void {
+    const { w, h, cells } = this.sim;
+    const taken = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || cells[y * w + x]! >= Cell.Wall;
+    for (const l of this.lots) {
+      let north = 99;
+      for (let x = l.x; x < l.x + l.w; x++) {
+        let n = 0;
+        while (l.y + l.h + n < h && taken(x, l.y + l.h + n)) n++;
+        if (l.y + l.h + n < h) north = Math.min(north, n);
+      }
+      const right = l.x + l.w / 2 > w / 2;
+      let side = 99;
+      for (let y = l.y; y < l.y + l.h; y++) {
+        let n = 0;
+        const x0 = right ? l.x + l.w : l.x - 1;
+        const s = right ? 1 : -1;
+        while (x0 + n * s >= 0 && x0 + n * s < w && taken(x0 + n * s, y)) n++;
+        if (x0 + n * s >= 0 && x0 + n * s < w) side = Math.min(side, n);
+      }
+      const lean = Math.abs(l.x + l.w / 2 - w / 2) / 34 + 0.02;
+      const cap = Math.min(5.2, 0.32 + north * 1.05, 0.32 + side / lean);
+      const area = l.w * l.h;
+      const want = (0.7 + l.seed * 2.4) * (area >= 4 ? 1.35 : area === 1 ? 0.75 : 1) + (l.seed > 0.86 ? 1.6 : 0);
+      const to = Math.max(0.22, Math.min(cap, want));
+      if (Math.abs(to - l.to) < 0.02) continue;
+      const settled = now - l.at > 0.75;
+      l.from = settled ? l.to : l.from;
+      l.to = to;
+      if (settled) l.at = now + l.seed * 0.25;
+    }
+    this.uploadLots();
+  }
+
+  private uploadLots(): void {
+    const { attr, geo } = this.lotGeo;
+    this.lots.forEach((l, i) => {
+      attr.iLot!.setXYZW(i, l.x, l.y, l.w, l.h);
+      attr.iH!.setXYZW(i, l.from, l.to, l.at, l.seed);
+    });
+    geo.instanceCount = this.lots.length;
+    attr.iLot!.needsUpdate = attr.iH!.needsUpdate = true;
+  }
+
+  update(dt: number, rise: number, lift: number): void {
+    const now = G.uTime.value;
+    this.uRise.value = rise;
+    this.uLift.value = lift;
+    this.beams = this.beams.filter((b) => b.mode !== Mode.Broken || now - b.at < 0.4);
+    const list = this.beams.slice(-MAX_BEAMS + 2);
+    const { cut } = this.sim;
+    this.live.clear();
+    cut?.halves.forEach((half, k) => {
+      if (half.state !== 'growing') return;
+      const [x0, y0, x1, y1] = Board.liveRect(this.sim, half, cut.normal, cut.origin, k);
+      const beam: Beam = { x0, y0, x1, y1, col: HALF_COLORS[k % 2]!, mode: Mode.Growing, at: now };
+      list.push(beam);
+      const tip = this.tip(beam, cut.normal, k);
+      this.field.glow(tip[0], tip[1], beam.col, 2.6, 3.2);
+    });
+    const { attr, geo } = this.beamGeo;
+    list.forEach((b, i) => {
+      attr.iRect!.setXYZW(i, b.x0, b.y0, b.x1, b.y1);
+      attr.iCol!.setXYZ(i, b.col.r, b.col.g, b.col.b);
+      attr.iInfo!.setXY(i, b.mode, b.at);
+    });
+    geo.instanceCount = list.length;
+    for (const a of Object.values(attr)) a.needsUpdate = true;
+    this.field.update(dt);
+  }
+
+  /** Leading edge of a growing beam. */
+  tip(b: { x0: number; y0: number; x1: number; y1: number }, normal: number, half: number): [number, number] {
+    const low = half === 0;
+    if (normal === 0) return [(b.x0 + b.x1) / 2, low ? b.y0 : b.y1];
+    return [low ? b.x0 : b.x1, (b.y0 + b.y1) / 2];
+  }
+
+  /** Raise the ground that was never captured, for the end-of-level fly-over. */
+  finish(): void {
+    const { sim } = this;
+    const rest: number[] = [];
+    for (let i = 0; i < sim.cells.length; i++) if (sim.cells[i] === Cell.Open) rest.push(i);
+    const open = new Set(rest);
+    for (const i of open) sim.cells[i] = Cell.Fill;
+    this.build(rest, [sim.w / 2, sim.h / 2, 0], 0, G.uTime.value + 0.25);
+    this.syncCells();
+  }
+
+  dispose(): void {
+    this.disposables.forEach((d) => d.dispose());
+    this.field.dispose();
+    this.cellTex.dispose();
+  }
+}
