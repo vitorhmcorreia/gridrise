@@ -13,12 +13,11 @@ p.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 300
 p.on('pageerror', (e) => errors.push(e.message));
 await p.goto(url);
 await p.getByRole('button', { name: 'Play', exact: true }).click({ timeout: 20000 });
-await p.waitForTimeout(3000);
-await p.getByRole('button', { name: 'Start' }).click({ timeout: 10000 });
-await p.waitForTimeout(1000);
+await p.waitForFunction(() => game.phase === 'play', null, { timeout: 60000 });
 await p.mouse.move(480, 280);
 await p.mouse.click(480, 280);
-await p.waitForTimeout(1500);
+await p.waitForFunction(() => game.sim.cuts === 1, null, { timeout: 20000 }).catch(() => {});
+await p.waitForTimeout(500);
 await p.screenshot({ path: out });
 const state = await p.evaluate(() => ({ phase: game.phase, cuts: game.sim.cuts, pct: game.sim.pct, triangles: view.gl.info.render.triangles, sound: window.AudioContext ? 'yes' : 'no' }));
 if (state.phase !== 'play' || state.cuts !== 1) errors.push('the click did not build a wall');

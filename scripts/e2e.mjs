@@ -193,11 +193,11 @@ async function phone() {
     return null;
   });
   await page.evaluate(() => { window.__cut = null; const f = game.sim.startCut.bind(game.sim); game.sim.startCut = (n, x, y, z) => (window.__cut ??= [x, y], f(n, x, y, z)); });
-  await touch('touchStart', spot.at);
-  await touch('touchEnd');
+  // Sent together: waiting for the page between them would turn a tap into a hold on a slow machine.
+  await Promise.all([touch('touchStart', spot.at), touch('touchEnd')]);
   await until(page, () => window.__cut);
   const built = await page.evaluate(() => window.__cut);
-  ok(built && Math.abs(built[0] - spot.cell[0]) <= 1 && Math.abs(built[1] - spot.cell[1]) <= 1, 'a tap builds right under the finger');
+  ok(built && Math.abs(built[0] - spot.cell[0]) <= 1 && Math.abs(built[1] - spot.cell[1]) <= 1, `a tap builds right under the finger (wanted ${spot.cell}, built ${built})`);
   await ctx.close();
 }
 
@@ -245,7 +245,8 @@ async function pad() {
 }
 
 const results = [];
-const suites = [desktop, core, phone, runs, pad];
+// ONLY=phone,pad runs some of them.
+const suites = [desktop, core, phone, runs, pad].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name));
 if (SLOW) for (const s of suites) results.push(...(await Promise.allSettled([s()])));
 else results.push(...(await Promise.allSettled(suites.map((s) => s()))));
 for (const r of results) if (r.status === 'rejected') problems.push(String(r.reason).slice(0, 600));

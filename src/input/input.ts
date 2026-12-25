@@ -41,7 +41,7 @@ export class Input {
           return;
         }
         this.finger = e.pointerId;
-        this.touched = { at: performance.now(), x: e.clientX, y: e.clientY, moved: false };
+        this.touched = { at: e.timeStamp, x: e.clientX, y: e.clientY, moved: false };
         canvas.setPointerCapture(e.pointerId);
         on.aim(e.clientX, e.clientY);
         return;
@@ -75,7 +75,8 @@ export class Input {
     const up = (e: PointerEvent) => {
       if (this.drag?.id === e.pointerId) this.drag = null;
       if (e.pointerId !== this.finger) return;
-      this.follow();
+      // Time of the touch itself, not of this call: on a slow frame a quick tap must stay a tap.
+      this.follow(e.timeStamp);
       this.finger = null;
       if (this.enabled && e.type === 'pointerup') on.fire();
       on.leave();
@@ -136,9 +137,9 @@ export class Input {
   }
 
   /** Once a touch is clearly not a tap, the aim point rises clear of the finger. */
-  private follow(): void {
+  private follow(now = performance.now()): void {
     const { at, x, y, moved } = this.touched;
-    const age = performance.now() - at - (moved ? 0 : TAP);
+    const age = now - at - (moved ? 0 : TAP);
     this.on.aim(x, y - TOUCH_LIFT * Math.max(0, Math.min(1, age / 110)));
   }
 
