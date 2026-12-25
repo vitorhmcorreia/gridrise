@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { SONGS } from '../src/audio/songs';
+import { fresh, medalCount, parse } from '../src/game/save';
+import { Governor } from '../src/render/quality';
+import { endlessLevel, LEVELS, levelById, SECTORS } from '../src/sim/levels';
+import { Sim } from '../src/sim/sim';
+import { HINTS } from '../src/ui/text';
+
+describe('levels', () => {
+  it('have unique ids and names, and can all be set up', () => {
+    expect(new Set(LEVELS.map((l) => l.id)).size).toBe(LEVELS.length);
+    expect(new Set(LEVELS.map((l) => l.name)).size).toBe(LEVELS.length);
+    for (const l of LEVELS) {
+      const s = new Sim(l);
+      expect(s.balls).toHaveLength(l.balls.length);
+      expect(s.captured).toBe(0);
+      expect(levelById(l.id)).toBe(l);
+    }
+  });
+  it('explain every ball type in the level where it first appears', () => {
+    const seen = new Set(['ion']);
+    for (const l of LEVELS)
+      for (const k of l.balls) {
+        if (seen.has(k)) continue;
+        expect(l.hint, `${l.id} introduces ${k}`).toBe(k);
+        seen.add(k);
+      }
+    for (const l of LEVELS) if (l.hint) expect(HINTS[l.hint], l.hint).toBeTypeOf('function');
+  });
+  it('end each sector with a core', () => {
+    for (const s of SECTORS) expect(s.levels.map((l) => l.d > 1)).toEqual([false, false, false, false, false, true]);
+  });
+  it('endless levels fit their balls however far a run goes', () => {
+    for (const volume of [false, true]) for (const n of [1, 10, 40, 200]) expect(() => new Sim(endlessLevel(n, volume, n))).not.toThrow();
+  });
+});
+
+describe('save', () => {
+  it('survives anything that can be in storage', () => {
+    for (const raw of [null, '', '{', 'null', '[]', '42', '{"v":2}', '{"v":1,"levels":null,"settings":null,"best":null,"hints":7}', '{"v":1,"levels":{"1-1":{"score":"x"}},"settings":{"quality":"warp","music":9}}'])
+      expect(parse(raw), String(raw)).toEqual(fresh());
+  });
+  it('keeps valid progress and drops levels that no longer exist', () => {
+    const d = parse('{"v":1,"levels":{"1-1":{"score":10,"pct":0.8,"medals":3},"9-9":{"score":1,"pct":1,"medals":1}},"settings":{"music":0.2}}');
+    expect(d.levels).toEqual({ '1-1': { score: 10, pct: 0.8, medals: 3 } });
+    expect(d.settings.music).toBe(0.2);
+    expect(medalCount(3)).toBe(2);
+  });
+  it('starts calmer for people who ask their system for less motion', () => {
+    expect(fresh(true).settings).toMatchObject({ flash: false, shake: 0.2 });
+  });
+});
+
+describe('songs', () => {
+  it('fill whole bars and stay in range', () => {
+    for (const s of Object.values(SONGS)) {
+      expect(s.bass.length % 16).toBe(0);
+      const steps = s.chords.length * 16;
+      for (const n of s.lead) {
+        expect(n.step + n.len).toBeLessThanOrEqual(Math.max(steps, Math.ceil((n.step + n.len) / steps) * steps));
+        expect(n.midi).toBeGreaterThan(50);
+        expect(n.midi).toBeLessThan(100);
+      }
+    }
+  });
+});
+
+describe('automatic quality', () => {
+  const run = (g: Governor, cost: (mp: number, samples: number) => number, seconds: number) => {
+    for (let t = 0; t < seconds; ) {
+      const ms = Math.max(16.7, Math.ceil(cost(g.mp, g.samples) / 16.7) * 16.7);
+      g.sample(ms);
+      t += ms / 1000;
+    }
+  };
+  it('climbs on a fast machine', () => {
+    const g = new Governor();
+    run(g, () => 4, 90);
+    expect(g.mp).toBeGreaterThan(3);
+    expect(g.samples).toBe(4);
+  });
+  it('drops until a slow machine keeps up, then stays put', () => {
+    const g = new Governor();
+    const cost = (mp: number, s: number) => mp * (14 + s * 2);
+    run(g, cost, 60);
+    let changes = 0;
+    for (let i = 0; i < 75 * 40; i++) if (g.sample(Math.ceil(cost(g.mp, g.samples) / 16.7) * 16.7)) changes++;
+    expect(cost(g.mp, g.samples)).toBeLessThan(16.7 * 1.6);
+    expect(changes).toBeLessThan(6);
+  });
+});
