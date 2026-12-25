@@ -149,6 +149,8 @@ export class View {
       this.content.add(this.volume.group);
     }
     this.actors = new Actors(sim);
+    // Loading is slow on purpose, so its frames say nothing about the settings.
+    this.governor.reset();
     this.content.add(this.actors.group);
     this.particles.clear();
     // In a core nothing may hide a ball, so there they are drawn over everything.
@@ -166,6 +168,7 @@ export class View {
   /** Show something that happened before the level was loaded. */
   replay(e: SimEvent): void {
     this.board?.onEvent(e);
+    if (e.t === 'capture') this.volume?.onEvent(e);
   }
 
   setSafe(safe: { top: number; bottom: number }): void {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Bot, HUMAN } from '../src/sim/bot';
 import { LEVELS } from '../src/sim/levels';
 import { Rng } from '../src/core/rng';
 import { Sim, STEP } from '../src/sim/sim';
@@ -191,13 +192,22 @@ describe('board mechanics', () => {
     steps(s, 3);
     expect(s.balls[0]!.p[0]).toBeGreaterThan(17.4);
   });
+  it('a wall crawls through a lit firewall', () => {
+    const time = (shift: number) => {
+      const c = lone({ gates: [{ r: [15, 0, 2, 20], on: 8, off: 8, shift }] }, [28, 4, 0.5], [0.01, 0.01, 0]);
+      c.startCut(1, 5, 10, 0);
+      while (c.cut) c.step();
+      return c.elapsed;
+    };
+    expect(time(0) - time(8)).toBeGreaterThan(0.12);
+  });
   it('balls run faster on slick ground', () => {
     const at = (slick?: [number, number, number, number][]) => {
       const s = lone(slick ? { slick } : {}, [4, 10, 0.5], [6, 0.01, 0]);
       steps(s, 1);
       return s.balls[0]!.p[0] - 4;
     };
-    expect(at([[0, 0, 32, 20]]) / at()).toBeCloseTo(1.6, 1);
+    expect(at([[0, 0, 32, 20]]) / at()).toBeCloseTo(2, 1);
   });
   it('a well bends paths without changing speed, until it is captured', () => {
     const wells: [number, number, number][] = [[8, 10, 0.5]];
@@ -212,6 +222,24 @@ describe('board mechanics', () => {
     while (s.cut) s.step();
     expect(s.pulling).toEqual([false]);
     expect(s.events.some((e) => e.t === 'wellOut')).toBe(true);
+  });
+  it('a game can be rebuilt exactly from its cuts', () => {
+    for (const id of ['1-5', '2-4', '3-5', '4-5', '4-6']) {
+      const l = { ...LEVELS.find((x) => x.id === id)!, lives: 99 };
+      const s = new Sim(l);
+      const bot = new Bot(5, HUMAN);
+      for (let i = 0; i < 120 * 12; i++) {
+        if (i % 60 === 0) {
+          const a = bot.choose(s);
+          if (a) s.startCut(a.normal, a.x, a.y, a.z);
+        }
+        s.step();
+      }
+      const r = Sim.replay(l, s.log, s.ticks);
+      expect(r.balls).toEqual(s.balls);
+      expect([r.score, r.lives, r.captured, r.timeLeft, r.mult]).toEqual([s.score, s.lives, s.captured, s.timeLeft, s.mult]);
+      expect(r.cells).toEqual(s.cells);
+    }
   });
   it('no ball ever ends up inside a wall, whatever the level throws at it', () => {
     for (const l of LEVELS) {

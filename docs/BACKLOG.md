@@ -12,9 +12,13 @@ These could not be checked by a machine. Everything here is an open question, no
 - **A strong graphics card and a 120 Hz or faster screen.** Only an Intel UHD 620 was measured.
 
 ## Improvements
+- **Firewalls and wells that bite harder.** Measured with bots, slick lanes add about one broken wall per game (5.3 against
+  4.4). Firewalls change nothing on average, and wells make a level easier (7.7 against 9.5), because balls gather around
+  them. They change how a level plays, but not yet how tense it is.
 - **Remappable keys and buttons.**
 - **High contrast.** A setting that darkens the backdrop and thickens balls and walls.
-- **Replays.** The simulation is deterministic, so a list of inputs is a full replay. Also the base for ghosts.
+- **Watching replays.** `Sim.replay()` already rebuilds a game from its cuts. Missing: keeping the best ones, a screen to
+  watch them, and racing against one.
 - **Online scores.** Needs a server, and replays to check that a score is real.
 - **Translations.** Text is in `src/ui/text.ts` and `src/ui/ui.ts`, in English only.
 - **Offline play.** Add a service worker, so that the installed app starts without a network.

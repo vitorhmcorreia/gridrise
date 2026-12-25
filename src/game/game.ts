@@ -104,12 +104,20 @@ export class Game {
     const wake = () => this.audio.unlock();
     window.addEventListener('pointerdown', wake);
     window.addEventListener('keydown', wake);
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.pause();
-    });
-    window.addEventListener('blur', () => this.pause());
+    const leave = () => {
+      this.away = true;
+      this.pause();
+    };
+    document.addEventListener('visibilitychange', () => document.hidden && leave());
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', () => (this.away = false));
     this.settings({});
   }
+
+  /** The window lost focus: a level that is about to begin waits for its player. */
+  private away = false;
+  /** The graphics card is gone for the moment, so nothing may start. */
+  frozen = false;
 
   // ------------------------------------------------------------ navigation
 
@@ -150,23 +158,41 @@ export class Game {
   startRun(kind: RunKind, anew = false): void {
     const old = this.save.data.runs[kind];
     if (old && !anew && (kind !== 'daily' || old.seed === today())) this.begun(kind, old);
-    else this.begun(kind, { n: 1, seed: kind === 'daily' ? today() : (Math.random() * 2 ** 31) | 0, score: 0 });
+    else {
+      if (kind === 'daily') this.save.tryDaily(today());
+      this.begun(kind, { n: 1, seed: kind === 'daily' ? today() : (Math.random() * 2 ** 31) | 0, score: 0 });
+    }
   }
   private begun(kind: RunKind, r: SavedRun, quick = false): void {
-    if (r.n > 1) this.save.data.runs[kind] = { n: r.n, seed: r.seed, score: r.score };
+    const { n, seed, score, mid } = r;
+    const level = kind === 'daily' ? dailyLevel(n, seed) : endlessLevel(n, kind === 'volume', seed);
+    let sim = mid && Sim.replay(level, mid.log, mid.ticks);
+    // After an update of the game the same cuts may lead elsewhere. Then the level starts over.
+    if (sim && (sim.captured !== mid!.captured || sim.status !== 'play')) sim = undefined;
+    if (n > 1 || sim) this.save.data.runs[kind] = { n, seed, score, ...(sim && mid ? { mid } : {}) };
     else delete this.save.data.runs[kind];
     this.save.write();
-    this.start({ kind, ...r }, kind === 'daily' ? dailyLevel(r.n, r.seed) : endlessLevel(r.n, kind === 'volume', r.seed), quick);
+    this.start({ kind, n, seed, score }, level, quick, sim);
   }
 
-  /** `quick` is for trying again: no card, and control almost at once. */
-  start(run: Run, level: LevelDef, quick = false): void {
+  /** Store a run in progress, down to this very moment. */
+  private keep(): void {
+    const { run, sim } = this;
+    if (run.kind === 'level' || sim.status !== 'play' || (run.n === 1 && !sim.cuts)) return;
+    this.save.data.runs[run.kind] = { n: run.n, seed: run.seed, score: run.score, mid: { ticks: sim.ticks, log: [...sim.log], captured: sim.captured } };
+    this.save.write();
+  }
+
+  /** `quick` is for trying again: no card, and control almost at once. `sim` is a level already under way. */
+  start(run: Run, level: LevelDef, quick = false, sim?: Sim): void {
     this.run = run;
     this.level = level;
     this.bot = null;
     const theme = run.kind === 'level' ? sectorOf(level.id).theme : THEME_ORDER[(Math.floor((run.n - 1) / 3) + (run.kind === 'daily' ? run.seed : 0)) % 4]!;
-    this.sim = new Sim(level);
+    this.sim = sim ?? new Sim(level);
+    const past = sim?.drain().filter((e) => e.t === 'halfDone' || e.t === 'capture') ?? [];
     this.view.load(this.sim, theme, quick);
+    for (const e of past) this.view.replay(e);
     this.view.setShot('play');
     this.audio.engine?.setMuffled(false);
     this.audio.song(theme);
@@ -178,7 +204,7 @@ export class Game {
     this.cell = null;
     this.normal = 0;
     this.lowTick = 99;
-    this.wasPct = 0;
+    this.wasPct = this.sim.pct;
     this.armed = 0;
     this.queued = null;
     this.input.enabled = false;
@@ -216,6 +242,8 @@ export class Game {
     this.phaseTime = 0;
     this.input.enabled = true;
     this.audio.intensity = 1;
+    if (this.sim.ticks) this.slow = { scale: 0.04, hold: 0.45 };
+    if (this.away) this.pause();
   }
 
   pause(): void {
@@ -225,10 +253,11 @@ export class Game {
     this.queued = null;
     this.audio.engine?.cutStop();
     this.audio.engine?.setMuffled(true);
+    this.keep();
     this.ui.pause(this.run.kind !== 'level');
   }
   private resume(): void {
-    if (this.phase !== 'paused') return;
+    if (this.phase !== 'paused' || this.frozen) return;
     this.phase = 'play';
     this.input.enabled = true;
     this.audio.engine?.setMuffled(false);
@@ -246,7 +275,9 @@ export class Game {
 
   /** A stray key should not end a long run, so there it has to be pressed twice. */
   private askRestart(): void {
-    if (this.phase !== 'play' && this.phase !== 'paused') return;
+    // In menus there are buttons for this, and only a level may be retried without asking.
+    const menu = (this.phase === 'paused' && this.ui.current === 'pause') || (this.phase === 'result' && !this.ending.won);
+    if (this.phase !== 'play' && !(menu && this.run.kind === 'level')) return;
     if (this.run.kind !== 'level' && this.run.score + this.sim.score > 0 && this.armed <= 0) {
       this.armed = 2.5;
       this.ui.banner('Press R again to end this run', 'win');
@@ -355,7 +386,12 @@ export class Game {
       if (e.t === 'halfBroken') {
         this.slowmo(e.shielded ? 0.45 : 0.16, e.shielded ? 0.2 : 0.38);
         if (this.input.touch) navigator.vibrate?.(e.shielded ? 25 : 70);
-        if (!e.shielded && this.sim.lives > 0 && this.learn('broke')) this.ui.coach('A ball hit your wall before it locked. That costs a life.', 5);
+        this.keep();
+        if (!e.shielded && this.sim.lives > 0 && this.learn('broke')) {
+          const text = 'A ball hit your wall before it locked. That costs a life.';
+          if (this.coach) this.coach.tell(text, 5);
+          else this.ui.coach(text, 5);
+        }
       } else if (e.t === 'capture' && e.gain > 0.25) this.slowmo(0.35, 0.16);
       else if (e.t === 'won') this.end(true);
       else if (e.t === 'lost') this.end(false, e.reason);
@@ -381,6 +417,7 @@ export class Game {
     const sfx = this.audio.engine;
     sfx?.cutStop();
     if (won) {
+      if (this.coach) this.learn('coach');
       sfx?.won();
       this.ui.banner(this.sim.pct >= this.sim.overload + 0.05 ? 'Blinding' : this.sim.pct >= this.sim.overload ? 'Overload' : 'Sector online', 'win');
       this.audio.intensity = 3;
@@ -434,6 +471,7 @@ export class Game {
         opened,
         n: run.n,
         day: run.kind === 'daily' ? run.seed : 0,
+        tries: this.save.data.daily.tries,
         hasNext: run.kind !== 'level' || level.id !== LEVELS[LEVELS.length - 1]!.id,
       },
       (i) => this.audio.engine?.tally(i),

@@ -1010,7 +1010,13 @@ kbd {
   }
 }
 @media (max-height: 520px) {
-  .s-title .btn small {
+  .s-title {
+    background: linear-gradient(90deg, rgb(7 2 28 / 0.9) 58%, rgb(7 2 28 / 0.4) 70%, transparent 84%);
+  }
+  .s-title .btn .keep {
+    color: var(--gold);
+  }
+  .s-title .btn small:not(.keep) {
     display: none;
   }
   .tag {
@@ -1077,7 +1083,7 @@ kbd {
     padding: 8px 9px;
     font-size: 15px;
   }
-  .s-title .btn small {
+  .s-title .btn small:not(.keep) {
     display: none;
   }
 }

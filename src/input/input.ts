@@ -15,7 +15,9 @@ export interface InputHandlers {
 /** A finger hides what it points at, so on touch screens the aim point floats above it. */
 const TOUCH_LIFT = 58;
 /** A touch shorter than this is a tap, and means the spot under the finger itself. */
-const TAP = 170;
+const TAP = 300;
+/** After that the aim point rises, for this long. */
+const RISE = 110;
 /** Held arrow keys: delay before repeating, then time between steps, in seconds. */
 const REPEAT = [0.22, 0.045] as const;
 
@@ -60,7 +62,7 @@ export class Input {
       if (e.pointerType === 'touch') {
         if (e.pointerId !== this.finger) return;
         const t = this.touched;
-        if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 9) t.moved = true;
+        if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) t.moved = true;
         t.x = t.moved ? e.clientX : t.x;
         t.y = t.moved ? e.clientY : t.y;
         return;
@@ -76,7 +78,10 @@ export class Input {
       if (this.drag?.id === e.pointerId) this.drag = null;
       if (e.pointerId !== this.finger) return;
       // Time of the touch itself, not of this call: on a slow frame a quick tap must stay a tap.
-      this.follow(e.timeStamp);
+      // Let go before the aim point has risen, and it means the finger's own spot.
+      const age = e.timeStamp - this.touched.at;
+      if (age < (this.touched.moved ? TAP : TAP + RISE)) this.on.aim(this.touched.x, this.touched.y);
+      else this.follow();
       this.finger = null;
       if (this.enabled && e.type === 'pointerup') on.fire();
       on.leave();
@@ -94,6 +99,7 @@ export class Input {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyM' && !e.repeat) return on.mute();
       if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return on.pause();
+      if (e.code === 'KeyR' && !e.repeat) return on.restart();
       if (!this.enabled) return;
       if (e.code.startsWith('Arrow')) {
         e.preventDefault();
@@ -119,9 +125,6 @@ export class Input {
         case 'KeyE':
           on.yaw(0.4);
           break;
-        case 'KeyR':
-          if (!e.repeat) on.restart();
-          break;
         default:
           return;
       }
@@ -137,10 +140,10 @@ export class Input {
   }
 
   /** Once a touch is clearly not a tap, the aim point rises clear of the finger. */
-  private follow(now = performance.now()): void {
+  private follow(): void {
     const { at, x, y, moved } = this.touched;
-    const age = now - at - (moved ? 0 : TAP);
-    this.on.aim(x, y - TOUCH_LIFT * Math.max(0, Math.min(1, age / 110)));
+    const age = performance.now() - at - (moved ? 0 : TAP);
+    this.on.aim(x, y - TOUCH_LIFT * Math.max(0, Math.min(1, age / RISE)));
   }
 
   /** Call once per frame: held keys, a held finger and the gamepad have no events of their own. */

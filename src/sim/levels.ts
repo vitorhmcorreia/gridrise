@@ -32,12 +32,19 @@ interface Spec extends Partial<Pick<LevelConfig, 'target' | 'overload' | 'build'
   hint?: string;
 }
 
+/** Seconds on the clock: a base and an amount per ball, tighter in each sector. */
+const CLOCK = {
+  flat: [[40, 8], [34, 7], [34, 6], [28, 6]],
+  core: [[75, 12], [60, 11], [55, 10], [50, 10]],
+} as const;
+const clock = (kind: 'flat' | 'core', sector: number, balls: number) => CLOCK[kind][sector - 1]![0] + CLOCK[kind][sector - 1]![1] * balls;
+
 function flat(sector: number, n: number, { size, ...s }: Spec): LevelDef {
-  return { ...FLAT, ...(size ? { w: size[0]!, h: size[1]! } : {}), build: 17, time: 40 + s.balls.length * 8, seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
+  return { ...FLAT, ...(size ? { w: size[0]!, h: size[1]! } : {}), build: 17, time: clock('flat', sector, s.balls.length), seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
 }
 
 function core(sector: number, n: number, { size, ...s }: Spec): LevelDef {
-  return { ...CUBE, ...(size ? { w: size[0]!, h: size[1]!, d: size[2]! } : {}), build: 20, time: 75 + s.balls.length * 12, seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
+  return { ...CUBE, ...(size ? { w: size[0]!, h: size[1]!, d: size[2]! } : {}), build: 20, time: clock('core', sector, s.balls.length), seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
 }
 
 /** The same rectangle in all four quarters of an arena. */
@@ -77,7 +84,7 @@ export const SECTORS: SectorDef[] = [
       flat(2, 1, { name: 'Wet Asphalt', balls: times('ion', 4), speed: 5.8, lives: 6, slick: [[11, 0, 10, 20]], pickups: ['shield', 'data'], hint: 'slick' }),
       flat(2, 2, { name: 'Container Row', balls: ['ion', 'ion', 'flicker', 'flicker'], speed: 6.8, lives: 4, blocks: corners(32, 20, 6, 4, 4, 3), pickups: ['freeze', 'overclock'], hint: 'flicker' }),
       flat(2, 3, { name: 'Deadweight', size: [36, 18], balls: ['heavy', 'heavy', 'ion', 'ion'], speed: 7, lives: 5, slick: [[0, 0, 36, 4], [0, 14, 36, 4]], pickups: ['freeze', 'data', 'shield'], hint: 'heavy' }),
-      flat(2, 4, { name: 'Twin Piers', balls: ['heavy', 'flicker', 'flicker', 'ion', 'ion'], speed: 6.8, lives: 4, blocks: [[10, 0, 2, 7], [20, 13, 2, 7]], slick: [[12, 0, 8, 20]], pickups: ['life', 'freeze', 'overclock'] }),
+      flat(2, 4, { name: 'Twin Piers', balls: ['heavy', 'flicker', 'flicker', 'ion', 'ion'], speed: 6.8, lives: 5, blocks: [[10, 0, 2, 7], [20, 13, 2, 7]], slick: [[12, 0, 8, 20]], pickups: ['life', 'freeze', 'overclock'] }),
       flat(2, 5, { name: 'Undertow', size: [26, 22], target: 0.8, balls: ['surge', 'surge', 'flicker', 'flicker', 'heavy'], speed: 6.8, lives: 6, slick: [[8, 7, 10, 8]], pickups: ['shield', 'freeze', 'data'] }),
       core(2, 6, { name: 'Core Breach: Tide', size: [24, 8, 18], balls: ['ion', 'ion', 'flicker'], speed: 5, lives: 3, pickups: ['freeze', 'shield'] }),
     ],
@@ -88,7 +95,7 @@ export const SECTORS: SectorDef[] = [
     theme: 'mainframe',
     blurb: 'Firewalls open and close. The machine has noticed you.',
     levels: [
-      flat(3, 1, { name: 'Handshake', balls: times('ion', 5), speed: 6.6, lives: 6, gates: [{ r: [15, 0, 2, 20], on: 5, off: 2.5 }], pickups: ['shield', 'data'], hint: 'gate' }),
+      flat(3, 1, { name: 'Handshake', balls: times('ion', 5), speed: 6.6, lives: 7, gates: [{ r: [15, 0, 2, 20], on: 5, off: 2.5 }], pickups: ['shield', 'data'], hint: 'gate' }),
       flat(3, 2, { name: 'Bus Lines', size: [36, 18], balls: ['hunter', 'ion', 'ion', 'ion'], speed: 7, lives: 4, blocks: [[6, 5, 10, 1], [20, 12, 10, 1]], pickups: ['freeze', 'overclock'], hint: 'hunter' }),
       flat(3, 3, { name: 'Fork Bomb', balls: ['splitter', 'splitter', 'splitter', 'ion'], speed: 7, lives: 4, gates: [{ r: [0, 9, 32, 2], on: 4, off: 3 }], pickups: ['shield', 'freeze'], hint: 'splitter' }),
       flat(3, 4, { name: 'Four Cores', balls: ['splitter', 'hunter', 'ion', 'ion', 'flicker'], speed: 7.2, lives: 4, blocks: corners(32, 20, 9, 5, 2, 2), gates: [{ r: [11, 5, 10, 2], on: 4, off: 4 }, { r: [11, 13, 10, 2], on: 4, off: 4, shift: 4 }], pickups: ['life', 'freeze', 'overclock', 'data'] }),
@@ -106,7 +113,7 @@ export const SECTORS: SectorDef[] = [
       flat(4, 2, { name: 'Lensing', balls: ['flicker', 'flicker', 'flicker', 'hunter', 'heavy'], speed: 7.3, lives: 4, blocks: [[14, 7, 4, 6]], wells: [[7, 10, 0.5]], pickups: ['freeze', 'overclock', 'life'] }),
       flat(4, 3, { name: 'Tidal Force', size: [40, 18], balls: ['heavy', 'heavy', 'surge', 'surge', 'surge'], speed: 7.4, lives: 4, wells: [[9, 9, 0.5], [31, 9, 0.5]], pickups: ['shield', 'freeze', 'data'] }),
       flat(4, 4, { name: 'No Return', balls: ['splitter', 'splitter', 'hunter', 'hunter', 'flicker', 'ion'], speed: 7, lives: 5, blocks: [[4, 9, 7, 2], [21, 9, 7, 2]], gates: [{ r: [11, 9, 10, 2], on: 4, off: 3 }], pickups: ['life', 'shield', 'freeze'] }),
-      flat(4, 5, { name: 'Singularity', size: [36, 22], target: 0.8, balls: ['ion', 'ion', 'surge', 'flicker', 'heavy', 'hunter', 'splitter'], speed: 7.2, lives: 7, wells: [[18, 11, 0.5]], slick: [[0, 0, 6, 22], [30, 0, 6, 22]], pickups: ['life', 'shield', 'freeze', 'overclock', 'data'] }),
+      flat(4, 5, { name: 'Singularity', size: [36, 22], target: 0.8, balls: ['ion', 'ion', 'surge', 'flicker', 'heavy', 'hunter', 'splitter'], speed: 7.2, lives: 8, wells: [[18, 11, 0.5]], slick: [[0, 0, 6, 22], [30, 0, 6, 22]], pickups: ['life', 'shield', 'freeze', 'overclock', 'data'] }),
       core(4, 6, { name: 'Core Breach: Zero', size: [18, 14, 18], balls: ['ion', 'ion', 'surge', 'flicker', 'hunter', 'splitter'], speed: 5.8, lives: 6, wells: [[9, 7, 9]], pickups: ['freeze', 'shield', 'overclock', 'life'] }),
     ],
   },

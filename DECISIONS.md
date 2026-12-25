@@ -99,9 +99,10 @@ the part that was not captured. The percentage tells the exact result, so the pi
 ## D19. Each sector changes the board, not only the balls (2026-12-25)
 A review of the first draft found that 24 levels felt like one level with other colours. Each sector now has one
 idea of its own: shapes in Sunset Strip, fast lanes in Neon Harbor, timed firewalls in Mainframe, gravity wells in Event
-Horizon. All of them act on balls and never on walls, so the one skill of the game, judging when a line is safe, stays
+Horizon. No finished wall is ever harmed by them, so the one skill of the game, judging when a line is safe, stays
 the same and gets new questions. *Considered:* more ball types (six is already a lot to remember) and mechanics that
-move walls (they would break the promise that a finished wall is safe).
+move walls (they would break the promise that a finished wall is safe). Firewalls
+were given a hold on growing walls in D27.
 
 ## D20. Score pays for nerve (2026-12-25)
 In the first draft, shaving thin slivers off the edge raised the multiplier safely and beat bold play. Now a capture
@@ -116,13 +117,13 @@ appear. *Considered:* a separate tutorial (skipped by most, and it delays the ga
 
 ## D22. Runs are kept between visits (2026-12-25)
 Endless and daily runs are stored at the start of each level. This lets a player repeat a level by closing the page.
-That was accepted: scores are local, so the only person fooled is the one doing it, while losing a long run to a phone
+*Replaced by D26.* That was accepted: scores are local, so the only person fooled is the one doing it, while losing a long run to a phone
 call punishes everyone. The five best runs are listed. *Considered:* saving mid-level (the whole simulation could be
 stored, but coming back into the middle of a dodge is no fun).
 
 ## D23. A tap builds where the finger is (2026-12-25)
 Aiming above the finger is right for holding, and wrong for tapping: the wall appeared 58 pixels from where people
-touched. A touch shorter than 170 ms now builds in place, and the offset only grows in after that. *Considered:* a setting
+touched. A touch shorter than 300 ms now builds in place, and the offset only grows in after that. *Considered:* a setting
 (nobody would find it).
 
 ## D24. Quality rises only in menus (2026-12-25)
@@ -135,3 +136,21 @@ A careless bot should win about 60 to 95% of the first sector's levels, then 40 
 balance run fails outside those bands, so a change to one rule can't quietly bend the whole campaign. Lives and clock are set
 by hand for each level, instead of following the number of balls. *Limits:* the bands describe a bot. What they mean for
 people is still to be found out (see the backlog).
+
+## D26. A run continues from the exact moment it was left (2026-12-25)
+Replaces the part of D22 that restarted the level. A second review showed that anyone about to lose could quit and get the
+level back with full lives, which made the list of best runs worthless. The run now stores its cuts and rebuilds the
+game from them. It is fair to someone who was interrupted and useless to someone who wants to escape. *Considered:*
+restarting the level with the lives and time that were left (a phone call then costs all the ground already won) and
+storing the whole state (more to store, more to validate, and it breaks with every change of a field). The daily run may still be
+tried again, so the copied result says which try it was.
+
+## D27. A lit firewall slows the walls that cross it (2026-12-25)
+At first walls ignored firewalls, and measurements showed that players could too: careless bots won as often with them as
+without. Growing through a lit one now takes two and a half times as long, so the timer is something to plan around.
+*Considered:* lit firewalls that break walls (one more way to lose a life that isn't a ball, against the core rule).
+
+## D28. The clock allows about five seconds per cut (2026-12-25)
+The first clocks were many times longer than any level needed. From the second sector they are shorter, with a floor: the
+balance run fails if a level gives less than 4.5 seconds for each cut that a careful player makes. The number is an
+estimate of a person's pace, not a measurement (see the backlog).

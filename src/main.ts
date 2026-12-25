@@ -51,10 +51,12 @@ function boot(): void {
     e.preventDefault();
     lost = true;
     game.pause();
+    game.frozen = true;
     game.ui.waiting(true);
   });
   canvas.addEventListener('webglcontextrestored', () => {
     lost = false;
+    game.frozen = false;
     game.ui.waiting(false);
     view.restore();
   });

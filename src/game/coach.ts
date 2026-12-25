@@ -29,6 +29,10 @@ export class Coach {
     return this.step === 'cut' ? 0.3 : 1;
   }
 
+  /** Something more pressing than the current lesson. */
+  tell(text: string, seconds: number): void {
+    if (this.step !== 'cut') this.say(text, seconds);
+  }
   private say(text: string, seconds: number): void {
     this.text = text;
     this.left = seconds;
@@ -45,6 +49,10 @@ export class Coach {
     }
   }
   turned(): void {
+    if (this.step === 'cut') {
+      this.mark = null;
+      this.look = 0;
+    }
     if (this.step === 'turn') {
       this.step = 'done';
       this.say('', 0);

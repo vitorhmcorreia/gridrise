@@ -91,6 +91,14 @@ describe('automatic quality', () => {
     expect(g.mp).toBeGreaterThan(3);
     expect(g.samples).toBe(4);
   });
+  it('does not mistake a frame rate held down by the system for a slow card', () => {
+    for (const ms of [33.3, 25]) {
+      const g = new Governor();
+      for (let i = 0; i < 90 * 60; i++) g.sample(ms, false);
+      expect(g.mp).toBe(1.1);
+      expect(g.samples).toBe(2);
+    }
+  });
   it('never climbs during play', () => {
     const g = new Governor();
     for (let i = 0; i < 90 * 60; i++) g.sample(16.7, false);

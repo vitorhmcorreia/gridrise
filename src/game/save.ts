@@ -22,11 +22,14 @@ export interface Settings {
   speed: number;
 }
 export type RunKind = 'flat' | 'volume' | 'daily';
-/** A run waiting to be continued, from the start of level `n`. */
+/** A run waiting to be continued: from the start of level `n`, or from the middle of it. */
 export interface SavedRun {
   n: number;
   seed: number;
+  /** Points from the levels before this one. */
   score: number;
+  /** The level in progress, as its cuts. `captured` tells whether they still lead to the same place. */
+  mid?: { ticks: number; log: number[]; captured: number };
 }
 export interface RunRecord {
   score: number;
@@ -42,7 +45,7 @@ export interface SaveData {
   /** Where automatic quality settled last time. */
   auto: { mp: number; samples: number } | null;
   /** Best daily run, and the day it belongs to. */
-  daily: { day: number; score: number; level: number };
+  daily: { day: number; score: number; level: number; tries: number };
   hints: string[];
   settings: Settings;
 }
@@ -57,7 +60,7 @@ export function fresh(calm = false): SaveData {
     top: { flat: [], volume: [] },
     runs: {},
     auto: null,
-    daily: { day: 0, score: 0, level: 0 },
+    daily: { day: 0, score: 0, level: 0, tries: 0 },
     hints: [],
     settings: { music: 0.7, sfx: 0.8, quality: 'auto', shake: calm ? 0.2 : 1, flash: !calm, scan: true, openAll: false, muted: false, speed: 1 },
   };
@@ -88,11 +91,16 @@ export function parse(raw: string | null, calm = false): SaveData {
     const runs: SaveData['runs'] = {};
     for (const k of ['flat', 'volume', 'daily'] as const) {
       const r = d.runs?.[k];
-      if (r && [r.n, r.seed, r.score].every(Number.isFinite) && r.n >= 1) runs[k] = { n: Math.floor(r.n), seed: r.seed, score: r.score };
+      if (r && [r.n, r.seed, r.score].every(Number.isFinite) && r.n >= 1) {
+        runs[k] = { n: Math.floor(r.n), seed: r.seed, score: r.score };
+        const m = r.mid;
+        const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+        if (m && whole(m.ticks) && m.ticks < 200_000 && whole(m.captured) && Array.isArray(m.log) && m.log.length % 5 === 0 && m.log.every(whole)) runs[k].mid = { ticks: m.ticks, log: m.log, captured: m.captured };
+      }
     }
     const auto = d.auto && d.auto.mp >= 0.4 && d.auto.mp <= 6 && [0, 2, 4].includes(d.auto.samples) ? { mp: d.auto.mp, samples: d.auto.samples } : null;
     s.speed = [0.7, 0.85, 1].includes(s.speed) ? s.speed : 1;
-    const daily = { day: count(d.daily?.day), score: count(d.daily?.score), level: count(d.daily?.level) };
+    const daily = { day: count(d.daily?.day), score: count(d.daily?.score), level: count(d.daily?.level), tries: count(d.daily?.tries) };
     for (const k of ['flash', 'scan', 'openAll', 'muted'] as const) if (typeof s[k] !== 'boolean') s[k] = base.settings[k];
     return { v: 1, levels, top, runs, auto, daily, hints: Array.isArray(d.hints) ? d.hints.filter((h) => typeof h === 'string') : [], settings: s };
   } catch {
@@ -126,14 +134,19 @@ export class Save {
     this.write();
     return { best, gained };
   }
+  /** Count a new attempt at a day's run. */
+  tryDaily(day: number): void {
+    const d = this.data.daily;
+    this.data.daily = d.day === day ? { ...d, tries: d.tries + 1 } : { day, score: 0, level: 0, tries: 1 };
+  }
   /** Keep the result of a finished run. Returns true when it is the best so far. */
   finishRun(kind: RunKind, r: RunRecord): boolean {
     delete this.data.runs[kind];
     let best: boolean;
     if (kind === 'daily') {
-      const old = this.data.daily.day === r.day ? this.data.daily : { score: 0, level: 0 };
+      const old = this.data.daily.day === r.day ? this.data.daily : { score: 0, level: 0, tries: 1 };
       best = r.score > old.score;
-      this.data.daily = { day: r.day, score: Math.max(r.score, old.score), level: Math.max(r.level, old.level) };
+      this.data.daily = { day: r.day, score: Math.max(r.score, old.score), level: Math.max(r.level, old.level), tries: old.tries };
     } else {
       const list = this.data.top[kind];
       best = r.score > (list[0]?.score ?? 0);

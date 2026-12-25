@@ -60,10 +60,11 @@ smooth on a 60, 75 or 144 Hz screen while the rules always run at the same rate.
 | `save.ts` | Progress, settings, best runs and runs in progress |
 
 - **Trying again** (R) skips the card and the camera move, and gives control back in a third of a second.
-- **Runs.** Endless and daily runs are stored at the start of each level, so leaving costs at most that level. Giving
-  one up needs R twice, and its points still count for the list of best runs.
+- **Runs.** Endless and daily runs are stored when the game pauses or loses focus, and whenever a wall breaks. What is stored is
+  the list of cuts, not the state: `Sim.replay()` plays them again and arrives at the same moment. If an update of the
+  game makes them lead elsewhere, that level starts over. Giving a run up is asked twice, and its points still count.
 - **Click buffer.** A click up to 140 ms before the current wall finishes is kept and used when it does.
-- **Resuming** eases time back in over half a second.
+- **Resuming** eases time back in over half a second. A level whose window loses focus before it begins starts paused.
 
 ## The simulation (`src/sim`)
 
@@ -93,8 +94,8 @@ corner. The speed limit, step length and cell size together keep a ball from cro
 | Field | Sector | Rule |
 | --- | --- | --- |
 | `blocks` | all | Solid ground that was never open |
-| `slick` | Neon Harbor | Balls move 1.6 times as fast there |
-| `gates` | Mainframe | A firewall on a timer. Lit, it bounces balls. Walls ignore it, and a ball caught inside may leave |
+| `slick` | Neon Harbor | Balls move twice as fast there |
+| `gates` | Mainframe | A firewall on a timer. Lit, it bounces balls and walls grow through it at 40% speed. A ball caught inside may leave |
 | `wells` | Event Horizon | Turns every ball towards itself without changing its speed, until its ground is captured |
 
 **Score.** A capture pays for its share of the board, more than twice as much for double the share, times the number
@@ -144,7 +145,9 @@ are never shaded.
 
 **Speed.** Cost follows the number of pixels, so quality is a budget in megapixels, not a pixel ratio
 (`quality.ts`). In Auto, `Governor` counts late frames. During play it only steps down. It steps up in menus, never
-back to a setting that already failed, and the result is saved for the next visit. `warm()` compiles every shader
+straight
+back to a setting that already failed, and the result is saved for the next visit. If the cheapest setting is no faster
+than the first, something else holds the frame rate down, such as a battery saver, and it goes back to where it began. `warm()` compiles every shader
 while a level loads, and the rooms and crystals of a core share one material each: setting up a new material at the
 moment of a capture cost up to 40 ms.
 
@@ -172,7 +175,7 @@ offline one is how levels and spectra are measured (`scripts/audio.mjs`).
 ## Input (`src/input`)
 
 `Input` reports aim, cut, turn and orbit, and never touches the game directly. The mouse builds on press. Touch
-has two forms: a quick tap builds right under the finger, and holding aims 58 pixels above it, so that the hand doesn't
+has two forms: a tap (under 0.3 s) builds right under the finger, and holding aims 58 pixels above it, so that the hand doesn't
 hide the spot, and builds on release. The arrow keys move an aim cell for playing without a pointer. A gamepad has no
 events in browsers, so `poll()` reads it once per frame; it also drives the menus.
 

@@ -24,8 +24,10 @@ export const FLICKER_DARK = 1.3;
 const SURGE_GAIN = 1.09;
 const SURGE_MAX = 1.9;
 const HUNTER_TURN = 2.6;
-const SLICK = 1.6;
-const WELL_PULL = 1.5;
+const SLICK = 2;
+const WELL_PULL = 2.4;
+/** Part of its normal speed at which a wall grows through a lit firewall. */
+const GATE_DRAG = 0.4;
 const WELL_REACH = 6.5;
 const WELL_POINTS = 1500;
 /** Captures smaller than this share of the arena score, but don't raise the multiplier. */
@@ -94,6 +96,10 @@ export class Sim {
   /** Region id of each open cell after the last flood (0 = none). */
   region: Int32Array;
 
+  /** Steps taken, and every cut made with the step it was made at. Together they are the whole game. */
+  ticks = 0;
+  readonly log: number[] = [];
+
   constructor(readonly cfg: LevelConfig, init = true) {
     this.w = cfg.w;
     this.h = cfg.h;
@@ -141,6 +147,17 @@ export class Sim {
   }
   dim(a: Axis): number {
     return a === 0 ? this.w : a === 1 ? this.h : this.d;
+  }
+
+  /** Rebuild a game from its cuts. The rules hold no chance and no clock, so it comes out identical. */
+  static replay(cfg: LevelConfig, log: readonly number[], ticks: number): Sim {
+    const s = new Sim(cfg);
+    let k = 0;
+    for (;;) {
+      for (; k < log.length && log[k]! <= s.ticks; k += 5) s.startCut(log[k + 1] as Axis, log[k + 2]!, log[k + 3]!, log[k + 4]!);
+      if (s.ticks >= ticks) return s;
+      s.step();
+    }
   }
 
   clone(): Sim {
@@ -418,6 +435,7 @@ export class Sim {
     const no = this.canCut(x, y, z);
     if (no) return no;
     this.cuts++;
+    this.log.push(this.ticks, normal, x, y, z);
     const halves = this.plan(normal, x, y, z);
     this.cut = { id: this.cuts, normal, origin: [x, y, z], halves, age: 0 };
     this.events.push({ t: 'cutStart', normal, p: [x + 0.5, y + 0.5, z + 0.5], reach: Math.max(...halves.map((h) => h.maxDist)) });
@@ -432,7 +450,10 @@ export class Sim {
     cut.halves.forEach((h, k) => {
       // The first half may have just won the level.
       if (h.state !== 'growing' || this.status !== 'play') return;
-      h.reach += speed * dt;
+      // A lit firewall is hard to build through.
+      const next = h.cells[Math.min(h.grown, h.cells.length - 1)]!;
+      const g = this.gateOf?.[next];
+      h.reach += speed * dt * (g && this.lit[g - 1] ? GATE_DRAG : 1);
       while (h.grown < h.cells.length && h.dist[h.grown]! <= h.reach) this.cells[h.cells[h.grown++]!] = Cell.Build;
       if (h.grown === h.cells.length && h.reach >= h.maxDist + 0.5) this.finishHalf(cut, k);
     });
@@ -449,13 +470,16 @@ export class Sim {
       const lo = cut.origin[a] - b.r - EPS;
       const hi = cut.origin[a] + 1 + b.r + EPS;
       const order = b.v[a] < 0 ? [lo, hi] : [hi, lo];
+      let free = false;
       for (const p of order) {
         const q: [number, number, number] = [...b.p];
         q[a] = p;
         if (p - b.r < 0 || p + b.r > this.dim(a) || this.find(q, b.r, (c) => c >= Cell.Wall) >= 0) continue;
         b.p = q;
+        free = true;
         break;
       }
+      if (!free) this.rescue(b);
     }
     this.events.push({ t: 'halfDone', half: k, normal: cut.normal, cells: h.cells, origin: cut.origin });
     if (h.near) {
@@ -465,6 +489,23 @@ export class Sim {
       this.events.push({ t: 'near', p: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], points });
     }
     this.capture(cut);
+  }
+
+  /** Move a ball that is caught in solid ground to the nearest place where it fits. */
+  private rescue(b: Ball): void {
+    let best = Infinity;
+    let to: [number, number, number] | null = null;
+    for (let i = 0; i < this.cells.length; i++) {
+      if (this.cells[i]! >= Cell.Wall) continue;
+      const c = this.xyz(i);
+      const q: [number, number, number] = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+      const far = dist(q, b.p);
+      if (far < best && this.find(q, b.r, (v) => v >= Cell.Wall) < 0) {
+        best = far;
+        to = q;
+      }
+    }
+    if (to) b.p = to;
   }
 
   private checkHits(): void {
@@ -701,6 +742,7 @@ export class Sim {
   // ---------------------------------------------------------------- main step
 
   step(dt = STEP): void {
+    this.ticks++;
     if (this.status !== 'play') return;
     this.elapsed += dt;
     this.timeLeft -= dt;

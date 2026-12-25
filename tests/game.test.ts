@@ -142,6 +142,22 @@ describe('runs', () => {
     game.startRun('flat');
     expect(game.level.name).toBe('Level 2');
   });
+  it('continue from the very moment they were left, so quitting saves nobody', () => {
+    game.startRun('flat');
+    run(2.2);
+    game.sim.startCut(0, 2, 10, 0);
+    run(2);
+    const { lives, timeLeft, pct } = game.sim;
+    window.dispatchEvent(new Event('blur'));
+    expect(game.phase).toBe('paused');
+    game.toTitle();
+    window.dispatchEvent(new Event('focus'));
+    const again = new Game(fakeView(), new Save(), document.body, fakeAudio());
+    again.toTitle();
+    again.startRun('flat');
+    expect([again.sim.lives, again.sim.timeLeft, again.sim.pct]).toEqual([lives, timeLeft, pct]);
+    expect(pct).toBeGreaterThan(0);
+  });
   it('need R twice to be thrown away, and still keep their points', () => {
     game.startRun('flat');
     win();
@@ -157,7 +173,45 @@ describe('runs', () => {
   });
 });
 
+describe('interruptions', () => {
+  it('a level whose window lost focus during the card waits', () => {
+    game.start({ kind: 'level', n: 1, seed: 1, score: 0 }, levelById('1-2')!);
+    run(0.4);
+    window.dispatchEvent(new Event('blur'));
+    run(3);
+    expect(game.phase).toBe('paused');
+    window.dispatchEvent(new Event('focus'));
+  });
+  it('R tries again from the pause menu, and keeps the score on screen', () => {
+    const press = () => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));
+    begin();
+    game.pause();
+    press();
+    expect(game.phase).toBe('intro');
+    expect(document.querySelector('.hud')!.classList.contains('on')).toBe(true);
+  });
+  it('nothing resumes while the graphics card is gone', () => {
+    begin();
+    game.pause();
+    game.frozen = true;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+    expect(game.phase).toBe('paused');
+  });
+});
+
 describe('coach', () => {
+  it('says what a broken wall costs, in place of its own line', () => {
+    game.save.data.hints = [];
+    game.start({ kind: 'level', n: 1, seed: 1, score: 0 }, levelById('1-1')!);
+    run(2.2);
+    const { sim } = game;
+    sim.balls.length = 1;
+    Object.assign(sim.balls[0]!, { p: [sim.w / 2 + 0.5, 3, 0.5], v: [0.01, 0.01, 0] });
+    sim.startCut(0, sim.w >> 1, 10, 0);
+    run(1);
+    expect(sim.hits).toBe(1);
+    expect(document.querySelector('.coach')!.textContent).toContain('costs a life');
+  });
   it('slows time until the first wall, points at a safe spot, then goes away for good', () => {
     game.save.data.hints = [];
     game.start({ kind: 'level', n: 1, seed: 1, score: 0 }, levelById('1-1')!);

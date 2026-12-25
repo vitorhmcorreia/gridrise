@@ -40,6 +40,8 @@ export interface ResultInfo {
   /** Level reached in a run, and the day of a daily one. */
   n: number;
   day: number;
+  /** Which attempt at this day's run it was. */
+  tries: number;
   hasNext: boolean;
   target: number;
   overload: number;
@@ -125,6 +127,17 @@ export class Ui {
     return h('button', { class: `btn ${cls}`, onclick: () => (this.act.sound(cls.includes('back') ? 'back' : 'ok'), fn()), ...extra }, h('span', {}, label));
   }
 
+  /** A button for something that can't be undone: it asks once more before doing it. */
+  private sure(label: string, ask: string, fn: () => void, cls = ''): HTMLButtonElement {
+    let armed = false;
+    const b = this.btn(label, () => {
+      if (armed) return fn();
+      armed = true;
+      b.firstElementChild!.textContent = ask;
+    }, cls);
+    return b;
+  }
+
   /** Arrow keys move through menus by screen position, so every layout works without a mouse. */
   private keys(e: KeyboardEvent): void {
     if (!this.current) return;
@@ -132,7 +145,14 @@ export class Ui {
     if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) return e.preventDefault();
     if (!e.code.startsWith('Arrow')) return;
     const at = document.activeElement as HTMLElement | null;
-    if (at instanceof HTMLInputElement && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return;
+    if (at instanceof HTMLInputElement && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+      // The browser moves a slider for real keys only, not for those the gamepad stands in for.
+      if (!e.isTrusted) {
+        at[e.code === 'ArrowLeft' ? 'stepDown' : 'stepUp']();
+        at.dispatchEvent(new Event('input'));
+      }
+      return;
+    }
     const all = [...this.screen.querySelectorAll<HTMLElement>('button:not([disabled]), input')];
     if (!all.length) return;
     e.preventDefault();
@@ -195,7 +215,7 @@ export class Ui {
         h('p', { class: 'foot' }, started ? `${medals} of 72 medals` : 'Sound on. Headphones if you have them.'),
       ),
     );
-    this.screen.querySelectorAll<HTMLElement>('[data-note]').forEach((b) => b.append(h('small', {}, b.dataset.note)));
+    this.screen.querySelectorAll<HTMLElement>('[data-note]').forEach((b) => b.append(h('small', { class: b.dataset.note!.startsWith('Continue') ? 'keep' : '' }, b.dataset.note)));
   }
 
   select(): void {
@@ -292,7 +312,7 @@ export class Ui {
     const set = (p: Partial<Settings>) => this.act.settings(p);
     const slider = (label: string, key: 'music' | 'sfx' | 'shake', first = false) =>
       h('label', { class: 'row' }, h('span', {}, label), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: s[key], 'data-first': first, oninput: (e: Event) => set({ [key]: Number((e.target as HTMLInputElement).value) }) }));
-    const toggle = (label: string, note: string, key: 'flash' | 'scan' | 'openAll') => {
+    const toggle = (label: string, note: string, key: 'flash' | 'scan' | 'openAll' | 'muted') => {
       const b = h('button', { class: 'row toggle', role: 'switch', 'aria-checked': String(s[key]), onclick: () => (set({ [key]: !s[key] }), b.setAttribute('aria-checked', String(s[key])), this.act.sound('ok')) }, h('span', {}, label, h('small', {}, note)), h('i'));
       return b;
     };
@@ -306,15 +326,9 @@ export class Ui {
       pace.append(
         h('button', { role: 'radio', 'aria-checked': String(s.speed === v), onclick: (e: MouseEvent) => (set({ speed: v }), pace.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === e.currentTarget))), this.act.sound('ok')) }, name),
       );
-    let armed = false;
-    const wipe = this.btn('Erase progress', () => {
-      if (armed) {
-        this.act.resetSave();
-        this.settings(back);
-        return;
-      }
-      armed = true;
-      wipe.firstElementChild!.textContent = 'Erase everything? Press again';
+    const wipe = this.sure('Erase progress', 'Erase everything? Press again', () => {
+      this.act.resetSave();
+      this.settings(back);
     }, 'danger');
     this.show(
       'settings',
@@ -325,6 +339,7 @@ export class Ui {
         { class: 'panel form' },
         slider('Music', 'music', true),
         slider('Effects', 'sfx'),
+        toggle('Mute', 'Silences everything. Also the M key', 'muted'),
         slider('Screen shake', 'shake'),
         h('div', { class: 'row' }, h('span', {}, 'Graphics', h('small', {}, 'Auto aims for 60 frames per second')), q),
         h('div', { class: 'row' }, h('span', {}, 'Game speed', h('small', {}, 'The daily run always plays at normal speed')), pace),
@@ -368,12 +383,12 @@ export class Ui {
           'nav',
           { class: 'menu' },
           this.btn('Resume', () => this.act.resume(), 'big', { 'data-first': true }),
-          this.btn(run ? 'New run' : 'Try again', () => this.act.restart()),
+          run ? this.sure('New run', 'End this run? Press again', () => this.act.restart()) : this.btn('Try again', () => this.act.restart()),
           this.btn('How to play', () => this.how(() => this.pause(run))),
           this.btn('Settings', () => this.settings(() => this.pause(run))),
           this.btn(run ? 'Save and quit' : 'Quit to title', () => this.act.quit()),
         ),
-        run && h('p', { class: 'note' }, 'A saved run continues from the start of this level. A new run keeps the points you have made so far.'),
+        run && h('p', { class: 'note' }, 'A saved run continues exactly where you left it. A new run ends this one and keeps its points.'),
       ),
     );
   }
@@ -466,7 +481,7 @@ export class Ui {
   private share(r: ResultInfo): HTMLElement {
     const day = String(r.day).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3');
     const b = this.btn('Copy result', () => {
-      const text = `GRIDRISE daily ${day}: level ${r.n}, ${fmt(r.score)} points\n${location.origin}${location.pathname}`;
+      const text = `GRIDRISE daily ${day}: level ${r.n}, ${fmt(r.score)} points${r.tries > 1 ? ` (try ${r.tries})` : ''}\n${location.origin}${location.pathname}`;
       const said = (t: string) => (b.textContent = t);
       if (!navigator.clipboard) return void said('Copying is blocked');
       navigator.clipboard.writeText(text).then(() => said('Copied'), () => said('Copying is blocked'));
