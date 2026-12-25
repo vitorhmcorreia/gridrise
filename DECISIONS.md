@@ -43,8 +43,8 @@ millisecond).
 ## D8. Quality is a pixel budget, adjusted automatically (2026-12-25)
 The target machine has an Intel UHD 620, where time goes with the number of pixels. A megapixel budget costs the
 same on a 1080p laptop and a 4K screen, which a pixel ratio doesn't. Auto mode judges the slow frames, since those
-are the ones that are felt. *Considered:* detecting the graphics card by name (lists go stale, and heat or battery
-change the answer).
+are the ones that are felt. How it moves was changed in D24. *Considered:* detecting the graphics card by name (lists
+go stale, and heat or battery change the answer).
 
 ## D9. Buildings may never hide ground that is in play (2026-12-25)
 Early pictures showed towers covering balls behind them. Heights are now limited by what each building could hide.
@@ -95,3 +95,43 @@ cheating to fight).
 ## D18. A finished level always ends in light (2026-12-25)
 Winning is when the game should look best. The board becomes a lit skyline and a core becomes one lit block, even
 the part that was not captured. The percentage tells the exact result, so the picture is free to celebrate.
+
+## D19. Each sector changes the board, not only the balls (2026-12-25)
+A review of the first draft found that 24 levels felt like one level with other colours. Each sector now has one
+idea of its own: shapes in Sunset Strip, fast lanes in Neon Harbor, timed firewalls in Mainframe, gravity wells in Event
+Horizon. All of them act on balls and never on walls, so the one skill of the game, judging when a line is safe, stays
+the same and gets new questions. *Considered:* more ball types (six is already a lot to remember) and mechanics that
+move walls (they would break the promise that a finished wall is safe).
+
+## D20. Score pays for nerve (2026-12-25)
+In the first draft, shaving thin slivers off the edge raised the multiplier safely and beat bold play. Now a capture
+pays more than in proportion to its size, small ones don't raise the multiplier, and the end bonuses are a share of the
+level's own score. A timid bot checks this: bold play has to earn more on average in every sector. *Considered:* a minimum
+size for walls (it forbids a move that is sometimes needed).
+
+## D21. The first level teaches by being played (2026-12-25)
+A card of instructions before the first wall went unread. Now time runs at a third of its speed, a marker shows a spot
+that is safe at that moment, and one short line asks for one thing. Later ideas still get a card, once, when they first
+appear. *Considered:* a separate tutorial (skipped by most, and it delays the game).
+
+## D22. Runs are kept between visits (2026-12-25)
+Endless and daily runs are stored at the start of each level. This lets a player repeat a level by closing the page.
+That was accepted: scores are local, so the only person fooled is the one doing it, while losing a long run to a phone
+call punishes everyone. The five best runs are listed. *Considered:* saving mid-level (the whole simulation could be
+stored, but coming back into the middle of a dodge is no fun).
+
+## D23. A tap builds where the finger is (2026-12-25)
+Aiming above the finger is right for holding, and wrong for tapping: the wall appeared 58 pixels from where people
+touched. A touch shorter than 170 ms now builds in place, and the offset only grows in after that. *Considered:* a setting
+(nobody would find it).
+
+## D24. Quality rises only in menus (2026-12-25)
+Replaces how Auto moved in D8. It used to try higher settings during play and fall back, which showed as stutter every
+few seconds. Now play can only lower it, a setting that failed is not tried again, and the result is remembered. On the
+reference laptop 95% of frames at 1080p take 17 ms or less, except the last core, at 21 ms.
+
+## D25. Difficulty has a target for each sector (2026-12-25)
+A careless bot should win about 60 to 95% of the first sector's levels, then 40 to 75%, 20 to 60% and 12 to 50%. The
+balance run fails outside those bands, so a change to one rule can't quietly bend the whole campaign. Lives and clock are set
+by hand for each level, instead of following the number of balls. *Limits:* the bands describe a bot. What they mean for
+people is still to be found out (see the backlog).

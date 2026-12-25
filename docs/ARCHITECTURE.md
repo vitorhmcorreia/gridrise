@@ -6,7 +6,7 @@ this way, see [DECISIONS.md](../DECISIONS.md).
 ## The shape of it
 
 ```
-            input (mouse, keys, touch)
+            input (mouse, keys, touch, gamepad)
                       │ aim, cut, turn, orbit
                       ▼
    ┌────────────── game/game.ts ──────────────┐
@@ -40,11 +40,30 @@ those events. They never change it.
 
 1. moves the phase clock (`attract → intro → play → ending → result`, with `paused` to the side);
 2. scales time for slow motion, then runs `Sim.step()` in fixed steps of 1/120 s until it has caught up;
-3. drains the events and hands each one to the view, the audio and the HUD;
+3. drains the events and hands each one to the view, then to `cue()`, which picks the sounds and texts for it;
 4. asks the view to draw, and the HUD to update.
+
+Several steps can run in one frame, so **an event must carry everything its listeners need.** By the time an event is
+handled, the state may have moved on: a one-cell wall with overclock starts, finishes and wins within a single frame,
+and `sim.cut` is already empty when `cutStart` arrives. Reading live state in a handler once froze the game this way.
 
 The leftover part of a step is passed to the view, which places balls between two positions. Motion is therefore
 smooth on a 60, 75 or 144 Hz screen while the rules always run at the same rate.
+
+## Game flow (`src/game`)
+
+| File | Owns |
+| --- | --- |
+| `game.ts` | Phases, starting and ending levels, slow motion, the click buffer |
+| `coach.ts` | The first level's teaching: slow time, a marker on a spot that is safe now, one line at a time |
+| `cues.ts` | Which sound and which words go with each event |
+| `save.ts` | Progress, settings, best runs and runs in progress |
+
+- **Trying again** (R) skips the card and the camera move, and gives control back in a third of a second.
+- **Runs.** Endless and daily runs are stored at the start of each level, so leaving costs at most that level. Giving
+  one up needs R twice, and its points still count for the list of best runs.
+- **Click buffer.** A click up to 140 ms before the current wall finishes is kept and used when it does.
+- **Resuming** eases time back in over half a second.
 
 ## The simulation (`src/sim`)
 
@@ -54,7 +73,7 @@ set for 3D.
 
 | | Flat | Core (volume) |
 | --- | --- | --- |
-| Size | 32 × 20 | 18 × 12 × 18 |
+| Usual size | 32 × 20, varies by level | 18 × 12 × 18, varies by level |
 | A cut is | a line in two independent halves | one sheet, spreading from the aim point |
 | If a ball touches it | that half breaks, the other goes on | the whole sheet breaks |
 | Directions | 2 | 3 |
@@ -68,6 +87,19 @@ label is captured. A half that is still growing counts as open ground, as in the
 
 **Balls** move one axis at a time as boxes against the grid, so they can't pass through a wall or stick in a
 corner. The speed limit, step length and cell size together keep a ball from crossing a cell in one step.
+
+**Board mechanics** are plain data on a level:
+
+| Field | Sector | Rule |
+| --- | --- | --- |
+| `blocks` | all | Solid ground that was never open |
+| `slick` | Neon Harbor | Balls move 1.6 times as fast there |
+| `gates` | Mainframe | A firewall on a timer. Lit, it bounces balls. Walls ignore it, and a ball caught inside may leave |
+| `wells` | Event Horizon | Turns every ball towards itself without changing its speed, until its ground is captured |
+
+**Score.** A capture pays for its share of the board, more than twice as much for double the share, times the number
+of balls and the multiplier. Captures under 6% leave the multiplier alone. At the end, ground from 5 points above the
+goal and a quick finish each add a part of the level's own score.
 
 **Kinds of play.** Campaign levels are written by hand (`SECTORS`). `endlessLevel()` follows the 1992 rules.
 `dailyLevel()` mixes balls, pickups and obstacles from a seed made of the date, so it is the same for everyone.
@@ -101,7 +133,8 @@ frame. Icons and glows are shapes computed in the shader, so there are no image 
 ring on the three far walls. While aiming, a dashed line joins each ball to the cut, to show which side it is on
 and how far away. The edges nearest the viewer are faint.
 
-`View.pick()` turns the pointer into a cell. In a core it first finds the room under the pointer, then slides the cut
+Balls in a core are drawn over everything else, so nothing hides one. `pickCell()` turns the pointer into a cell. In a
+core it first finds the room under the pointer, then slides the cut
 along that room's middle line to where the pointer's ray passes closest. With several rooms, the chosen one is
 brighter than the rest.
 
@@ -110,9 +143,16 @@ hole) climbs as the player captures more. The sky is drawn last, at the far plan
 are never shaded.
 
 **Speed.** Cost follows the number of pixels, so quality is a budget in megapixels, not a pixel ratio
-(`quality.ts`). In Auto, `Governor` looks at the slow end of recent frame times (the 80th percentile). It lowers
-the budget at once when that is late, raises it after a calm spell, and waits longer after each failed attempt.
-`warm()` compiles every shader before the first level, because compiling one during play causes a visible hitch.
+(`quality.ts`). In Auto, `Governor` counts late frames. During play it only steps down. It steps up in menus, never
+back to a setting that already failed, and the result is saved for the next visit. `warm()` compiles every shader
+while a level loads, and the rooms and crystals of a core share one material each: setting up a new material at the
+moment of a capture cost up to 40 ms.
+
+**Room for the HUD.** The HUD measures itself in pixels and `fit()` in `space.ts` moves the camera until the arena fits
+between its bars. The same file turns a pointer into a cell. Both are pure functions, tested without a browser.
+
+**Losing the graphics card.** Browsers may take the WebGL context away. The game waits, and rebuilds its targets when it
+comes back.
 
 **Tall screens.** On a phone held upright, the flat board is turned a quarter so that it fills the height.
 `setTurned()` tells the board which way is up, because the building limits depend on it.
@@ -132,8 +172,9 @@ offline one is how levels and spectra are measured (`scripts/audio.mjs`).
 ## Input (`src/input`)
 
 `Input` reports aim, cut, turn and orbit, and never touches the game directly. The mouse builds on press. Touch
-aims while held, 58 pixels above the finger so that the hand doesn't hide the spot, and builds on release. The
-arrow keys move an aim cell for playing without a pointer.
+has two forms: a quick tap builds right under the finger, and holding aims 58 pixels above it, so that the hand doesn't
+hide the spot, and builds on release. The arrow keys move an aim cell for playing without a pointer. A gamepad has no
+events in browsers, so `poll()` reads it once per frame; it also drives the menus.
 
 ## Interface (`src/ui`)
 
@@ -149,9 +190,9 @@ default, so a damaged save can never stop the game from starting.
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Rules, saves, levels and songs. Under a second |
-| `npm run balance` | Bots play every level: a perfect one, a careful one and a careless one. Prints a table |
-| `npm run e2e` | Builds, then plays with real mouse, keys and touch in Chromium |
+| `npm test` | Rules, game flow, framing, saves, levels and songs. A few seconds |
+| `npm run balance` | Bots play every level: perfect, careful, careless and timid. Prints a table, and fails if a sector leaves its difficulty band or timid play pays better |
+| `npm run e2e` | Builds, then plays with real mouse, keys and touch, and a simulated gamepad, in Chromium |
 | `node scripts/firefox.mjs` | Smoke test in Firefox (needs a screen, or `xvfb-run`) |
 | `node scripts/perf.mjs` | Through `shot.mjs`: GPU, CPU and frame times for chosen levels and quality |
 | `node scripts/audio.mjs` | Through `shot.mjs`: renders songs and effects to WAV and reports loudness |

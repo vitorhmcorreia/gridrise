@@ -9,31 +9,35 @@ entirely in code. It runs in the browser, on desktop and phones.
 
 ## How to play
 
-Balls bounce around a grid. Build walls to fence them in. Ground with no ball on it turns into city. Raise 75%
-before the clock or your lives run out.
+Balls bounce around a grid. Build walls to fence them in. Ground with no ball on it turns into city. Raise
+enough of it, usually 75%, before the clock or your lives run out.
 
 - A wall grows both ways from where you click. If a ball touches a half before it locks, that half breaks and you
   lose a life. The other half can still make it.
-- Each capture without a break raises your multiplier, up to ×5.
-- The level ends the moment you pass 75%, and everything above 80% pays a bonus. Save your biggest cut for last.
+- A capture of 6% or more raises your multiplier, up to ×5, and bigger ones raise it faster. A broken wall resets it.
+- The level ends the moment you reach the goal, and ground well above it pays a bonus. Save your biggest cut for last.
 
-| | Mouse and keyboard | Touch |
-| --- | --- | --- |
-| Build a wall | Click | Drag to aim, let go |
-| Turn the wall | Right-click or Space | TURN, or tap with a second finger |
-| Look around a core | Scroll, or A and D | Arrows |
-| Without a mouse | Arrow keys and Enter | |
-| Pause, restart, mute | Esc, R, M | Pause button |
+| | Mouse and keyboard | Touch | Gamepad |
+| --- | --- | --- | --- |
+| Aim | Mouse, or arrow keys | Hold and drag | Left stick |
+| Build a wall | Click, or Enter | Tap, or let go after aiming | A |
+| Turn the wall | Right-click or Space | TURN, or tap with a second finger | B, X or Y |
+| Look around a core | Scroll, or A and D | Arrows | Shoulder buttons |
+| Pause | Esc | Pause button | Start |
+| Try again, mute | R, M | In the pause menu | In the pause menu |
 
 ## What's in it
 
 - **Campaign:** 24 levels in 4 sectors, each with its own world and song. Three medals per level.
+- **A board that fights back:** wet lanes where balls race, firewalls that switch on and off, and gravity wells that
+  bend every path until you capture them.
 - **Six kinds of ball:** one speeds up, one vanishes, one hunts your walls, one splits in two.
 - **Core breaches:** the same rules inside a 3D volume, where a cut is a whole plane. Point at a room to cut it.
 - **Daily run:** everything mixed, the same levels for everyone, new each day.
-- **Endless:** the 1992 rules, one more ball each level. Also in three dimensions.
+- **Endless:** the 1992 rules, one more ball each level. Also in three dimensions. Runs are kept when you leave.
 - **Pickups:** freeze, overclock, shield, life and data. Capture the ground under them to take them.
-- **Quality that adapts** to your machine, aiming for 60 frames per second.
+- **Quality that adapts** to your machine, aiming for 60 frames per second. Game speed, shake, flashes and
+  scanlines can be turned down in the settings.
 
 | | |
 | --- | --- |
@@ -48,7 +52,7 @@ Needs Node 22 or newer.
 npm install
 npm run dev        # development server
 npm run build      # type check and build into dist/
-npm test           # rules, saves, levels, songs
+npm test           # rules, game flow, saves, levels, songs
 npm run balance    # bots play every level and print a table
 npm run e2e        # plays the built game in a real browser (npx playwright install chromium, once)
 ```

@@ -21,7 +21,7 @@ export class Coach {
   private bot = new Bot(11, { tries: 26, jitter: 0, delay: 0.25, greed: 0, margin: 2 });
 
   constructor(private touch: boolean) {
-    this.say(touch ? 'Drag to aim and let go to build a wall. Try the marker.' : 'Click the marker to build a wall.', Infinity);
+    this.say(touch ? 'Tap the marker to build a wall.' : 'Click the marker to build a wall.', Infinity);
   }
 
   /** Part of normal speed at which the game should run. */

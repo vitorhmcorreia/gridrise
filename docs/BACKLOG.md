@@ -7,12 +7,13 @@ These could not be checked by a machine. Everything here is an open question, no
 - **Listen to it.** Music and effects were balanced by measurement (loudness, spectrum), never by ear.
 - **Play it as a newcomer.** Difficulty was tuned with bots, which aim faster than people and never get flustered.
 - **Real phones and tablets.** Touch, speed and heat were only emulated.
+- **A real gamepad.** Tested with a simulated one only.
 - **Safari.** Only Chromium and Firefox were run.
 - **A strong graphics card and a 120 Hz or faster screen.** Only an Intel UHD 620 was measured.
 
 ## Improvements
-- **Gamepad support.** Stick to aim, shoulder buttons to turn.
-- **Endless saves.** Closing the page ends a run. Store the run after each level.
+- **Remappable keys and buttons.**
+- **High contrast.** A setting that darkens the backdrop and thickens balls and walls.
 - **Replays.** The simulation is deterministic, so a list of inputs is a full replay. Also the base for ghosts.
 - **Online scores.** Needs a server, and replays to check that a score is real.
 - **Translations.** Text is in `src/ui/text.ts` and `src/ui/ui.ts`, in English only.
