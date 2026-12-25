@@ -76,3 +76,22 @@ A wide board on an upright phone was a strip a quarter of the height. Turned, it
 ## D15. Browser tests report but don't block a release (2026-12-25)
 GitHub's machines have no graphics card, so the game runs at a few frames per second there. Lint, unit tests and
 build must pass before a deploy. The browser runs are for reading.
+
+## D16. In a core, a cut slides along the middle of the room being pointed at (2026-12-25)
+A pointer gives two numbers and a place in a volume needs three. At first the cut followed the middle line of the
+whole cube. Once part of the cube was captured, that line ran through dead ground: a bot that aimed by pointing
+missed on 8 of 8 cuts. Now the room under the pointer lights up and the cut follows that room's own middle line:
+27 of 27 landed as meant. Every aim is a cut that can be made. *Considered:* pointing at the grid on the far walls
+(a third of the picture then gives no answer) and a separate depth control (one more thing to hold in mind while
+balls move).
+
+## D17. A daily run with everything in it (2026-12-25)
+The campaign ends and endless mode keeps strictly to the 1992 rules, so nothing gave a reason to return tomorrow.
+The daily run mixes all ball types, pickups and obstacles from a seed made of the date, so everyone gets the same
+levels with no server. Tries are unlimited, because a limit kept in the browser is easily avoided and only annoys
+honest players. Scores are compared by copying a line of text. *Considered:* online scores (a server to run and
+cheating to fight).
+
+## D18. A finished level always ends in light (2026-12-25)
+Winning is when the game should look best. The board becomes a lit skyline and a core becomes one lit block, even
+the part that was not captured. The percentage tells the exact result, so the picture is free to celebrate.

@@ -69,6 +69,9 @@ label is captured. A half that is still growing counts as open ground, as in the
 **Balls** move one axis at a time as boxes against the grid, so they can't pass through a wall or stick in a
 corner. The speed limit, step length and cell size together keep a ball from crossing a cell in one step.
 
+**Kinds of play.** Campaign levels are written by hand (`SECTORS`). `endlessLevel()` follows the 1992 rules.
+`dailyLevel()` mixes balls, pickups and obstacles from a seed made of the date, so it is the same for everyone.
+
 **Determinism.** The same level, seed and inputs always give the same game: a fixed step, a seeded generator
 (mulberry32), no clock and no `Math.random`. `clone()` copies a game in progress. The bot is built on that: it
 tries cuts on clones, runs them forward and keeps the best. The bot plays the title screen, the balance tests and
@@ -97,6 +100,10 @@ frame. Icons and glows are shapes computed in the shader, so there are no image 
 **The core.** Regions that hold balls are drawn as lit boxes and captured space as dark crystal. Each ball has a
 ring on the three far walls. While aiming, a dashed line joins each ball to the cut, to show which side it is on
 and how far away. The edges nearest the viewer are faint.
+
+`View.pick()` turns the pointer into a cell. In a core it first finds the room under the pointer, then slides the cut
+along that room's middle line to where the pointer's ray passes closest. With several rooms, the chosen one is
+brighter than the rest.
 
 **Backdrops.** Each sector has its own sky, ground and skyline. The focal object (sun, moon, processor, black
 hole) climbs as the player captures more. The sky is drawn last, at the far plane, so that hidden parts of it
