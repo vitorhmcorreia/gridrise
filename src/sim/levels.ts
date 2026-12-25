@@ -21,39 +21,38 @@ const CUBE = { w: 18, h: 12, d: 18, target: 0.75 };
 
 const times = (k: BallKind, n: number): BallKind[] => Array.from({ length: n }, () => k);
 
-interface Spec {
+type Rect = [number, number, number, number];
+interface Spec extends Partial<Pick<LevelConfig, 'target' | 'overload' | 'build' | 'time' | 'blocks' | 'slick' | 'gates' | 'wells' | 'pickups'>> {
   name: string;
   balls: BallKind[];
   speed: number;
-  build?: number;
-  time?: number;
-  blocks?: LevelConfig['blocks'];
-  pickups?: PickupKind[];
+  /** Set by hand: more balls must not simply mean more lives. */
+  lives: number;
+  size?: number[];
   hint?: string;
 }
 
-function flat(sector: number, n: number, s: Spec): LevelDef {
-  const out: LevelDef = {
-    ...FLAT,
-    id: `${sector}-${n}`,
-    name: s.name,
-    balls: s.balls,
-    speed: s.speed,
-    build: s.build ?? 17,
-    time: s.time ?? 50 + s.balls.length * 10,
-    lives: Math.min(6, s.balls.length + 1),
-    seed: sector * 1000 + n * 37,
-  };
-  if (s.blocks) out.blocks = s.blocks;
-  if (s.pickups) out.pickups = s.pickups;
-  if (s.hint) out.hint = s.hint;
-  return out;
+function flat(sector: number, n: number, { size, ...s }: Spec): LevelDef {
+  return { ...FLAT, ...(size ? { w: size[0]!, h: size[1]! } : {}), build: 17, time: 40 + s.balls.length * 8, seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
 }
 
-function core(sector: number, n: number, s: Spec): LevelDef {
-  return { ...flat(sector, n, s), ...CUBE, build: s.build ?? 20, time: s.time ?? 90 + s.balls.length * 15, lives: s.balls.length + 2 };
+function core(sector: number, n: number, { size, ...s }: Spec): LevelDef {
+  return { ...CUBE, ...(size ? { w: size[0]!, h: size[1]!, d: size[2]! } : {}), build: 20, time: 75 + s.balls.length * 12, seed: sector * 1000 + n * 37, id: `${sector}-${n}`, ...s };
 }
 
+/** The same rectangle in all four quarters of an arena. */
+const corners = (w: number, h: number, x: number, y: number, bw: number, bh: number): Rect[] => [
+  [x, y, bw, bh],
+  [w - x - bw, y, bw, bh],
+  [x, h - y - bh, bw, bh],
+  [w - x - bw, h - y - bh, bw, bh],
+];
+
+/**
+ * Each sector adds one thing to the board itself, apart from its new balls. Sunset plays with the
+ * shape of the arena, Harbor with slick lanes, Mainframe with firewalls that switch on and off, and
+ * Horizon with gravity. `npm run balance` prints how hard each level is for three kinds of player.
+ */
 export const SECTORS: SectorDef[] = [
   {
     id: 'sunset',
@@ -61,54 +60,54 @@ export const SECTORS: SectorDef[] = [
     theme: 'sunset',
     blurb: 'Where the grid went dark first. Learn to cut.',
     levels: [
-      flat(1, 1, { name: 'First Light', balls: times('ion', 2), speed: 5.4, hint: 'cut' }),
-      flat(1, 2, { name: 'Rush Hour', balls: times('ion', 3), speed: 6, hint: 'rotate' }),
-      flat(1, 3, { name: 'Boulevard', balls: times('ion', 3), speed: 6.8, pickups: ['shield', 'freeze'], hint: 'pickup' }),
-      flat(1, 4, { name: 'Palm Median', balls: times('ion', 3), speed: 6.8, blocks: [[15, 5, 2, 10]], pickups: ['overclock', 'data'], hint: 'greed' }),
-      flat(1, 5, { name: 'Redline', balls: ['ion', 'ion', 'surge', 'surge'], speed: 6.8, pickups: ['freeze', 'shield', 'data'], hint: 'surge' }),
-      core(1, 6, { name: 'Core Breach: Dusk', balls: times('ion', 2), speed: 4.6, hint: 'volume' }),
+      flat(1, 1, { name: 'First Light', size: [28, 18], balls: times('ion', 2), speed: 5.2, lives: 4 }),
+      flat(1, 2, { name: 'Rush Hour', balls: times('ion', 3), speed: 5.6, lives: 5 }),
+      flat(1, 3, { name: 'Boulevard', size: [40, 15], balls: times('ion', 3), speed: 6.6, lives: 4, pickups: ['shield', 'freeze'], hint: 'pickup' }),
+      flat(1, 4, { name: 'Roundabout', balls: times('ion', 4), speed: 6, lives: 5, blocks: [[12, 7, 8, 6]], pickups: ['overclock', 'data'], hint: 'greed' }),
+      flat(1, 5, { name: 'Redline', size: [24, 20], balls: ['ion', 'ion', 'surge', 'surge'], speed: 6.6, lives: 5, pickups: ['freeze', 'shield', 'data'], hint: 'surge' }),
+      core(1, 6, { name: 'Core Breach: Dusk', balls: times('ion', 2), speed: 4.6, lives: 3, hint: 'volume' }),
     ],
   },
   {
     id: 'harbor',
     name: 'Neon Harbor',
     theme: 'harbor',
-    blurb: 'Rain on the docks, and things that vanish in it.',
+    blurb: 'Wet ground is fast ground, and some things vanish in the rain.',
     levels: [
-      flat(2, 1, { name: 'Wet Asphalt', balls: ['ion', 'ion', 'flicker'], speed: 7, pickups: ['shield', 'data'], hint: 'flicker' }),
-      flat(2, 2, { name: 'Container Row', balls: ['ion', 'ion', 'flicker', 'flicker'], speed: 7, blocks: [[7, 4, 3, 4], [22, 12, 3, 4]], pickups: ['freeze', 'overclock'] }),
-      flat(2, 3, { name: 'Deadweight', balls: ['heavy', 'heavy', 'ion'], speed: 7.4, pickups: ['freeze', 'data', 'shield'], hint: 'heavy' }),
-      flat(2, 4, { name: 'Twin Piers', balls: ['heavy', 'flicker', 'flicker', 'ion', 'ion'], speed: 7, blocks: [[10, 0, 2, 7], [20, 13, 2, 7]], pickups: ['life', 'freeze', 'overclock'] }),
-      flat(2, 5, { name: 'Undertow', balls: ['surge', 'surge', 'flicker', 'flicker', 'heavy'], speed: 7.2, pickups: ['shield', 'freeze', 'data'] }),
-      core(2, 6, { name: 'Core Breach: Tide', balls: ['ion', 'ion', 'flicker'], speed: 4.8, pickups: ['freeze', 'shield'] }),
+      flat(2, 1, { name: 'Wet Asphalt', balls: times('ion', 4), speed: 5.8, lives: 6, slick: [[11, 0, 10, 20]], pickups: ['shield', 'data'], hint: 'slick' }),
+      flat(2, 2, { name: 'Container Row', balls: ['ion', 'ion', 'flicker', 'flicker'], speed: 6.8, lives: 4, blocks: corners(32, 20, 6, 4, 4, 3), pickups: ['freeze', 'overclock'], hint: 'flicker' }),
+      flat(2, 3, { name: 'Deadweight', size: [36, 18], balls: ['heavy', 'heavy', 'ion', 'ion'], speed: 7, lives: 5, slick: [[0, 0, 36, 4], [0, 14, 36, 4]], pickups: ['freeze', 'data', 'shield'], hint: 'heavy' }),
+      flat(2, 4, { name: 'Twin Piers', balls: ['heavy', 'flicker', 'flicker', 'ion', 'ion'], speed: 6.8, lives: 4, blocks: [[10, 0, 2, 7], [20, 13, 2, 7]], slick: [[12, 0, 8, 20]], pickups: ['life', 'freeze', 'overclock'] }),
+      flat(2, 5, { name: 'Undertow', size: [26, 22], target: 0.8, balls: ['surge', 'surge', 'flicker', 'flicker', 'heavy'], speed: 6.8, lives: 6, slick: [[8, 7, 10, 8]], pickups: ['shield', 'freeze', 'data'] }),
+      core(2, 6, { name: 'Core Breach: Tide', size: [24, 8, 18], balls: ['ion', 'ion', 'flicker'], speed: 5, lives: 3, pickups: ['freeze', 'shield'] }),
     ],
   },
   {
     id: 'mainframe',
     name: 'Mainframe',
     theme: 'mainframe',
-    blurb: 'The machine has noticed you. It hunts.',
+    blurb: 'Firewalls open and close. The machine has noticed you.',
     levels: [
-      flat(3, 1, { name: 'Handshake', balls: ['hunter', 'ion', 'ion'], speed: 7, pickups: ['shield', 'data'], hint: 'hunter' }),
-      flat(3, 2, { name: 'Bus Lines', balls: ['hunter', 'ion', 'ion', 'ion'], speed: 7, blocks: [[6, 6, 8, 1], [18, 13, 8, 1]], pickups: ['freeze', 'overclock'] }),
-      flat(3, 3, { name: 'Fork Bomb', balls: ['splitter', 'splitter', 'splitter'], speed: 7, pickups: ['shield', 'freeze'], hint: 'splitter' }),
-      flat(3, 4, { name: 'Four Cores', balls: ['splitter', 'hunter', 'ion', 'ion', 'flicker'], speed: 7, blocks: [[8, 5, 2, 2], [22, 5, 2, 2], [8, 13, 2, 2], [22, 13, 2, 2]], pickups: ['life', 'freeze', 'overclock', 'data'] }),
-      flat(3, 5, { name: 'Kernel Panic', balls: ['hunter', 'hunter', 'surge', 'surge', 'splitter'], speed: 7, pickups: ['shield', 'freeze', 'overclock'] }),
-      core(3, 6, { name: 'Core Breach: Root', balls: ['ion', 'ion', 'surge', 'hunter'], speed: 4.8, pickups: ['freeze', 'shield', 'overclock'] }),
+      flat(3, 1, { name: 'Handshake', balls: times('ion', 5), speed: 6.6, lives: 6, gates: [{ r: [15, 0, 2, 20], on: 5, off: 2.5 }], pickups: ['shield', 'data'], hint: 'gate' }),
+      flat(3, 2, { name: 'Bus Lines', size: [36, 18], balls: ['hunter', 'ion', 'ion', 'ion'], speed: 7, lives: 4, blocks: [[6, 5, 10, 1], [20, 12, 10, 1]], pickups: ['freeze', 'overclock'], hint: 'hunter' }),
+      flat(3, 3, { name: 'Fork Bomb', balls: ['splitter', 'splitter', 'splitter', 'ion'], speed: 7, lives: 4, gates: [{ r: [0, 9, 32, 2], on: 4, off: 3 }], pickups: ['shield', 'freeze'], hint: 'splitter' }),
+      flat(3, 4, { name: 'Four Cores', balls: ['splitter', 'hunter', 'ion', 'ion', 'flicker'], speed: 7.2, lives: 4, blocks: corners(32, 20, 9, 5, 2, 2), gates: [{ r: [11, 5, 10, 2], on: 4, off: 4 }, { r: [11, 13, 10, 2], on: 4, off: 4, shift: 4 }], pickups: ['life', 'freeze', 'overclock', 'data'] }),
+      flat(3, 5, { name: 'Kernel Panic', size: [30, 22], target: 0.8, balls: ['hunter', 'hunter', 'surge', 'surge', 'splitter'], speed: 7, lives: 5, gates: [{ r: [9, 0, 2, 22], on: 3, off: 3 }, { r: [19, 0, 2, 22], on: 3, off: 3, shift: 3 }], pickups: ['shield', 'freeze', 'overclock'] }),
+      core(3, 6, { name: 'Core Breach: Root', size: [12, 20, 12], balls: ['ion', 'ion', 'surge', 'hunter'], speed: 4.8, lives: 6, pickups: ['freeze', 'shield', 'overclock'] }),
     ],
   },
   {
     id: 'horizon',
     name: 'Event Horizon',
     theme: 'horizon',
-    blurb: 'Past the edge of the map, light itself bends.',
+    blurb: 'Past the edge of the map, paths bend. So does light.',
     levels: [
-      flat(4, 1, { name: 'Accretion', balls: times('ion', 6), speed: 7.2, pickups: ['freeze', 'data', 'shield'] }),
-      flat(4, 2, { name: 'Lensing', balls: ['flicker', 'flicker', 'flicker', 'hunter', 'heavy'], speed: 7.3, blocks: [[14, 8, 4, 4]], pickups: ['freeze', 'overclock', 'life'] }),
-      flat(4, 3, { name: 'Tidal Force', balls: ['heavy', 'heavy', 'heavy', 'surge', 'surge', 'surge'], speed: 7.2, pickups: ['shield', 'freeze', 'data'] }),
-      flat(4, 4, { name: 'No Return', balls: ['splitter', 'splitter', 'hunter', 'hunter', 'flicker', 'ion'], speed: 7.2, blocks: [[4, 9, 7, 2], [21, 9, 7, 2]], pickups: ['life', 'shield', 'freeze'] }),
-      flat(4, 5, { name: 'Singularity', balls: ['ion', 'surge', 'flicker', 'heavy', 'hunter', 'splitter', 'ion'], speed: 7.4, pickups: ['life', 'shield', 'freeze', 'overclock', 'data'] }),
-      core(4, 6, { name: 'Core Breach: Zero', balls: ['ion', 'surge', 'flicker', 'hunter', 'ion'], speed: 5, pickups: ['freeze', 'shield', 'overclock', 'life'] }),
+      flat(4, 1, { name: 'Accretion', balls: times('ion', 5), speed: 7, lives: 5, wells: [[16, 10, 0.5]], pickups: ['freeze', 'data', 'shield'], hint: 'well' }),
+      flat(4, 2, { name: 'Lensing', balls: ['flicker', 'flicker', 'flicker', 'hunter', 'heavy'], speed: 7.3, lives: 4, blocks: [[14, 7, 4, 6]], wells: [[7, 10, 0.5]], pickups: ['freeze', 'overclock', 'life'] }),
+      flat(4, 3, { name: 'Tidal Force', size: [40, 18], balls: ['heavy', 'heavy', 'surge', 'surge', 'surge'], speed: 7.4, lives: 4, wells: [[9, 9, 0.5], [31, 9, 0.5]], pickups: ['shield', 'freeze', 'data'] }),
+      flat(4, 4, { name: 'No Return', balls: ['splitter', 'splitter', 'hunter', 'hunter', 'flicker', 'ion'], speed: 7, lives: 5, blocks: [[4, 9, 7, 2], [21, 9, 7, 2]], gates: [{ r: [11, 9, 10, 2], on: 4, off: 3 }], pickups: ['life', 'shield', 'freeze'] }),
+      flat(4, 5, { name: 'Singularity', size: [36, 22], target: 0.8, balls: ['ion', 'ion', 'surge', 'flicker', 'heavy', 'hunter', 'splitter'], speed: 7.2, lives: 7, wells: [[18, 11, 0.5]], slick: [[0, 0, 6, 22], [30, 0, 6, 22]], pickups: ['life', 'shield', 'freeze', 'overclock', 'data'] }),
+      core(4, 6, { name: 'Core Breach: Zero', size: [18, 14, 18], balls: ['ion', 'ion', 'surge', 'flicker', 'hunter', 'splitter'], speed: 5.8, lives: 6, wells: [[9, 7, 9]], pickups: ['freeze', 'shield', 'overclock', 'life'] }),
     ],
   },
 ];
@@ -118,22 +117,23 @@ export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) =
 export const sectorOf = (id: string): SectorDef => SECTORS.find((s) => s.levels.some((l) => l.id === id)) ?? SECTORS[0]!;
 
 /**
- * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras.
- * A cube fills up much faster than a board, so there a ball is added every second level: with one
- * per level, even careful play ran out of time from level 8 on (see `npm run balance`).
+ * Endless: the 1992 rules. One more ball each level, as many lives as balls, no extras. More than a
+ * dozen balls only makes a level slow, so from there on they get faster and lives get scarcer instead.
+ * A cube fills up much faster than a board, so there a ball is added every second level.
  */
 export function endlessLevel(n: number, volume: boolean, seed: number): LevelDef {
-  const balls = times('ion', volume ? Math.min(10, 2 + Math.floor((n - 1) / 2)) : Math.min(16, n + 1));
-  const base = volume ? CUBE : FLAT;
+  const want = volume ? 2 + Math.floor((n - 1) / 2) : n + 1;
+  const count = Math.min(volume ? 7 : 12, want);
+  const beyond = Math.max(0, want - count);
   return {
-    ...base,
+    ...(volume ? CUBE : FLAT),
     id: `${volume ? 'v' : 'e'}${n}`,
     name: `Level ${n}`,
-    balls,
-    speed: volume ? Math.min(6.5, 4.5 + n * 0.12) : 7,
+    balls: times('ion', count),
+    speed: (volume ? Math.min(6, 4.5 + n * 0.1) : 7) * Math.min(1.7, 1 + beyond * 0.05),
     build: volume ? 20 : 17,
-    time: 50 + balls.length * (volume ? 22 : 16),
-    lives: balls.length,
+    time: 50 + count * (volume ? 26 : 15),
+    lives: Math.max(3, count - beyond),
     seed: (seed + n * 7919) >>> 0,
   };
 }
@@ -165,6 +165,7 @@ export function dailyLevel(n: number, day: number): LevelDef {
   }
   const kinds: PickupKind[] = ['freeze', 'overclock', 'shield', 'data', ...(n % 3 === 0 ? (['life'] as const) : [])];
   const layout = n < 2 ? [] : rng.pick(LAYOUTS);
+  const twist = n < 3 || layout.length ? 'none' : rng.pick(['none', 'slick', 'gate', 'well'] as const);
   const out: LevelDef = {
     ...FLAT,
     id: `d${n}`,
@@ -172,11 +173,14 @@ export function dailyLevel(n: number, day: number): LevelDef {
     balls,
     speed: Math.min(7.6, 6 + n * 0.2),
     build: 17,
-    time: 50 + count * 11,
-    lives: Math.min(6, count + 1),
+    time: 45 + count * 9,
+    lives: Math.min(6, 3 + Math.floor(count / 3)),
     seed: rng.int(2 ** 31),
     pickups: kinds,
   };
   if (layout.length) out.blocks = layout;
+  if (twist === 'slick') out.slick = [[11, 0, 10, 20]];
+  if (twist === 'gate') out.gates = [{ r: [15, 0, 2, 20], on: 4, off: 3 }];
+  if (twist === 'well') out.wells = [[16, 10, 0.5]];
   return out;
 }

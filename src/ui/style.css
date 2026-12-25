@@ -273,72 +273,16 @@ p {
   margin: 3px 0 12px;
 }
 .art {
-  position: relative;
-  height: clamp(90px, 17vh, 170px);
-  overflow: hidden;
+  display: block;
+  width: 100%;
+  height: clamp(110px, 21vh, 210px);
+  object-fit: cover;
   margin-bottom: 14px;
   background: linear-gradient(180deg, var(--top), var(--mid) 60%, var(--cool));
   clip-path: polygon(18px 0, 100% 0, calc(100% - 18px) 100%, 0 100%);
 }
-.art i,
-.art::after {
-  content: '';
-  position: absolute;
-}
-.art i {
-  left: 50%;
-  top: 26%;
-  width: 96px;
-  height: 96px;
-  margin-left: -48px;
-  border-radius: 50%;
-  background: linear-gradient(180deg, var(--hot), var(--cool));
-  -webkit-mask: linear-gradient(#000 48%, transparent 48% 52%, #000 52% 62%, transparent 62% 68%, #000 68% 77%, transparent 77% 86%, #000 86%);
-  mask: linear-gradient(#000 48%, transparent 48% 52%, #000 52% 62%, transparent 62% 68%, #000 68% 77%, transparent 77% 86%, #000 86%);
-}
-.art::after {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 34%;
-  background: linear-gradient(180deg, var(--top), transparent 140%), repeating-linear-gradient(90deg, var(--rim) 0 1px, transparent 1px 22px);
-  border-top: 2px solid var(--rim);
-}
-.art-harbor i {
-  width: 58px;
-  height: 58px;
-  margin-left: -88px;
-  top: 14%;
-  -webkit-mask: none;
-  mask: none;
-}
-.art-harbor::after {
-  height: 62%;
-  border: 0;
-  background: linear-gradient(90deg, #02101c 0 9%, transparent 9% 11%, #04202f 11% 21%, transparent 21% 25%, #02101c 25% 33%, #053044 33% 41%, transparent 41% 46%, #02101c 46% 58%, transparent 58% 61%, #04263a 61% 70%, #02101c 70% 82%, transparent 82% 85%, #053044 85%);
-  clip-path: polygon(0 40%, 9% 40%, 9% 70%, 11% 70%, 11% 12%, 21% 12%, 21% 80%, 25% 80%, 25% 30%, 33% 30%, 33% 0, 41% 0, 41% 75%, 46% 75%, 46% 22%, 58% 22%, 58% 70%, 61% 70%, 61% 44%, 70% 44%, 70% 8%, 82% 8%, 82% 66%, 85% 66%, 85% 30%, 100% 30%, 100% 100%, 0 100%);
-}
-.art-mainframe i {
-  -webkit-mask: none;
-  mask: none;
-  background: radial-gradient(circle, #fff 0 5%, var(--cool) 6% 10%, transparent 11% 28%, var(--cool) 29% 32%, transparent 33% 44%, var(--cool) 45% 47%, transparent 48% 60%, var(--cool) 61% 63%, transparent 64%);
-}
-.art-horizon {
-  background: linear-gradient(180deg, var(--top), var(--mid));
-}
-.art-horizon i {
-  -webkit-mask: none;
-  mask: none;
-  background: radial-gradient(circle, #000 0 42%, var(--hot) 44% 48%, var(--cool) 52%, transparent 70%);
-}
-.art-horizon::after {
-  left: 12%;
-  right: 12%;
-  bottom: 38%;
-  height: 7px;
-  border: 0;
-  border-radius: 50%;
-  background: linear-gradient(90deg, transparent, var(--cool), var(--hot), var(--cool), transparent);
+.locked .art {
+  filter: saturate(0.35) brightness(0.55);
 }
 .levels {
   display: grid;
@@ -346,7 +290,8 @@ p {
 }
 .level {
   display: grid;
-  grid-template-columns: 46px 1fr auto;
+  grid-template-columns: 46px 1fr auto auto;
+  gap: 0 12px;
   align-items: center;
   min-height: 44px;
   padding: 4px 16px 4px 12px;
@@ -769,7 +714,7 @@ kbd {
   inset: 0;
   transform-origin: 0 50%;
   transform: scaleX(0);
-  background: linear-gradient(90deg, var(--cyan), var(--pink) 75%, var(--gold) 90%);
+  background: linear-gradient(90deg, var(--cyan), var(--pink) var(--goal, 75%), var(--gold) calc(var(--goal, 75%) + 15%));
 }
 .goal,
 .mark {
@@ -943,6 +888,84 @@ kbd {
   }
 }
 
+/* ---- coach ---- */
+.coach {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--pad) * 0.6 + env(safe-area-inset-top));
+  transform: translate(-50%, 8px);
+  max-width: min(560px, 86vw);
+  padding: 9px 20px;
+  text-align: center;
+  font-weight: 700;
+  font-size: clamp(16px, 1.5vw, 21px);
+  line-height: 1.35;
+  background: rgb(7 2 28 / 0.88);
+  border-left: 3px solid #ffd84a;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.coach.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---- board tiles in the guide ---- */
+.tile {
+  width: 1.7em;
+  height: 1.7em;
+  flex: none;
+}
+.t-slick {
+  background: repeating-linear-gradient(100deg, #0a3d63 0 4px, #4fc4ff 4px 6px);
+}
+.t-gate {
+  background: repeating-linear-gradient(45deg, #ff7a1a 0 5px, #4a1c02 5px 10px);
+}
+.t-well {
+  border-radius: 50%;
+  background: radial-gradient(circle, #000 0 38%, #ffb14a 42% 48%, #5a3a10 50% 58%, #ffb14a 62% 65%, transparent 68%);
+}
+
+/* ---- best runs ---- */
+.top {
+  list-style: none;
+  max-width: 350px;
+  margin: 0 0 16px;
+  padding: 0;
+  counter-reset: n;
+}
+.top li {
+  display: grid;
+  grid-template-columns: 1.6em 7.5em 1fr auto;
+  align-items: baseline;
+  padding: 3px 0;
+  color: var(--dim);
+}
+.top li::before {
+  counter-increment: n;
+  content: counter(n);
+}
+.top li.me {
+  color: #ffd34d;
+}
+.note {
+  color: var(--dim);
+  font-size: 15px;
+  margin-top: 14px;
+}
+.waiting::after {
+  content: 'Waiting for the graphics card';
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #07021c;
+  font-weight: 700;
+  font-size: 22px;
+  z-index: 9;
+}
+
 /* ---- narrow and short windows ---- */
 @media (max-width: 1000px) {
   .sectors {
@@ -953,6 +976,11 @@ kbd {
   }
 }
 @media (max-width: 620px) {
+  .coach {
+    top: calc(var(--pad) + 70px + env(safe-area-inset-top));
+    width: 92vw;
+    max-width: none;
+  }
   .sectors,
   .cols {
     grid-template-columns: 1fr;
@@ -969,6 +997,9 @@ kbd {
     flex-wrap: wrap;
     gap: 6px 20px;
     padding: 6px 0;
+  }
+  .row.toggle {
+    flex-wrap: nowrap;
   }
   .banner:not(.win) {
     top: calc(var(--pad) + 66px + env(safe-area-inset-top));
@@ -1032,6 +1063,39 @@ kbd {
 }
 .panel .tally {
   margin-top: 14px;
+}
+@media (min-width: 1100px) {
+  .form {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px clamp(50px, 6vw, 110px);
+    width: min(1320px, 100%);
+  }
+}
+@media (max-width: 360px) {
+  .seg button {
+    padding: 8px 9px;
+    font-size: 15px;
+  }
+  .s-title .btn small {
+    display: none;
+  }
+}
+@media (max-width: 620px) and (max-height: 640px) {
+  .s-title .btn {
+    min-height: 38px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  .s-title .btn.big {
+    font-size: 24px;
+  }
+  .tag {
+    margin: 8px 0 12px;
+  }
+  .foot {
+    margin-top: 10px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .card,

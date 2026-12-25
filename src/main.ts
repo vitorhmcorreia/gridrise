@@ -24,6 +24,7 @@ function boot(): void {
     return;
   }
   const save = new Save();
+  view.governor.restore(save.data.auto);
   const game = new Game(view, save, root);
   game.toTitle();
 
@@ -35,15 +36,27 @@ function boot(): void {
     last = now;
     if (lost || document.hidden) return;
     game.frame(ms / 1000);
-    if (view.settings.quality === 'auto' && game.phase !== 'paused' && view.governor.sample(ms)) view.resize();
+    if (view.settings.quality !== 'auto' || game.phase === 'paused' || game.phase === 'intro') return;
+    if (!view.governor.sample(ms, game.phase === 'attract' || game.phase === 'result')) return;
+    view.resize();
+    save.data.auto = { mp: view.governor.mp, samples: view.governor.samples };
+    save.write();
   };
   requestAnimationFrame(loop);
-  window.addEventListener('resize', () => view.resize());
+  window.addEventListener('resize', () => {
+    view.resize();
+    game.fit();
+  });
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     lost = true;
     game.pause();
-    game.ui.fatal('Graphics reset', 'The browser took the graphics card away. Your progress is saved. Reload the page to go on.');
+    game.ui.waiting(true);
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    lost = false;
+    game.ui.waiting(false);
+    view.restore();
   });
   if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { game, view });
 }

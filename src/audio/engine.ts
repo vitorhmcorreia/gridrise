@@ -43,6 +43,8 @@ function saturate(drive: number): Float32Array<ArrayBuffer> {
 export class Engine {
   readonly master: GainNode;
   readonly music: GainNode;
+  /** Dips under important effects. Apart from `music`, which holds the player's volume. */
+  private room: GainNode;
   readonly sfx: GainNode;
   private duck: GainNode;
   private tone: BiquadFilterNode;
@@ -92,7 +94,8 @@ export class Engine {
     air.type = 'highshelf';
     air.frequency.value = 2600;
     air.gain.value = 5.5;
-    this.tone.connect(mud).connect(air).connect(this.music);
+    this.room = g(1, this.music);
+    this.tone.connect(mud).connect(air).connect(this.room);
     this.duck = g(1, this.tone);
 
     const send = (buffer: AudioBuffer, level: number, to: AudioNode) => {
@@ -375,7 +378,9 @@ export class Engine {
     const n = notes[Math.min(notes.length - 1, Math.floor(height * notes.length))]! + oct;
     const p = this.panned(pan * 0.8, this.sfx);
     const heavy = kind === 'heavy';
-    const g = this.env(t, heavy ? 0.42 : 0.14, 0.002, heavy ? 0.28 : 0.13, p);
+    const g = this.env(t, heavy ? 0.5 : 0.36, 0.002, heavy ? 0.28 : 0.15, p);
+    // A tick at the front, above the music, so that the ear can place it.
+    if (!heavy) this.hiss(t, 0.02, this.filt('bandpass', 4200, 1.4, this.env(t, 0.34, 0.001, 0.016, p)));
     if (!heavy) {
       const wet = this.ctx.createGain();
       wet.gain.value = 0.35;
@@ -383,12 +388,12 @@ export class Engine {
     }
     const o = this.osc(heavy ? 'sine' : kind === 'flicker' ? 'sine' : 'triangle', hz(n) * (heavy ? 1.8 : 1), t, t + 0.4, g);
     if (heavy) o.frequency.exponentialRampToValueAtTime(hz(n), t + 0.07);
-    if (kind === 'hunter' || kind === 'surge') this.osc('square', hz(n), t, t + 0.09, this.filt('lowpass', 1900, 2, this.env(t, 0.03, 0.001, 0.08, p)));
+    if (kind === 'hunter' || kind === 'surge') this.osc('square', hz(n), t, t + 0.09, this.filt('lowpass', 1900, 2, this.env(t, 0.06, 0.001, 0.08, p)));
   }
   clack(pan: number): void {
     const t = this.ctx.currentTime;
-    this.osc('triangle', 1900, t, t + 0.06, this.env(t, 0.09, 0.001, 0.045, this.panned(pan, this.sfx)));
-    this.hiss(t, 0.02, this.filt('bandpass', 3600, 2, this.env(t, 0.12, 0.001, 0.02, this.panned(pan, this.sfx))));
+    this.osc('triangle', 1900, t, t + 0.06, this.env(t, 0.3, 0.001, 0.05, this.panned(pan, this.sfx)));
+    this.hiss(t, 0.02, this.filt('bandpass', 3600, 2, this.env(t, 0.4, 0.001, 0.02, this.panned(pan, this.sfx))));
   }
 
   private laser: { g: GainNode; f: BiquadFilterNode; o: OscillatorNode[] } | null = null;
@@ -467,7 +472,7 @@ export class Engine {
   }
   near(): void {
     const t = this.ctx.currentTime;
-    const f = this.filt('bandpass', 900, 5, this.env(t, 1.1, 0.05, 0.22, this.sfx));
+    const f = this.filt('bandpass', 900, 5, this.env(t, 2.5, 0.05, 0.24, this.sfx));
     f.frequency.setValueAtTime(700, t);
     f.frequency.exponentialRampToValueAtTime(6500, t + 0.24);
     this.hiss(t, 0.3, f);
@@ -478,7 +483,7 @@ export class Engine {
     const t = this.ctx.currentTime;
     const p = this.panned(pan * 0.5, this.sfx);
     const v = shielded ? 0.6 : 1;
-    const n = this.env(t, 0.6 * v, 0.001, 0.5, p);
+    const n = this.env(t, 0.46 * v, 0.001, 0.5, p);
     n.connect(this.reverb);
     const f = this.filt('lowpass', 7000, 1, n);
     f.frequency.setValueAtTime(9000, t);
@@ -488,7 +493,7 @@ export class Engine {
       const at = t + Math.random() * 0.2;
       this.osc('triangle', 1700 + Math.random() * 3600, at, at + 0.2, this.env(at, 0.09 * v, 0.001, 0.13, this.panned(Math.random() * 2 - 1, this.sfx)));
     }
-    const sub = this.osc('sine', shielded ? 160 : 120, t, t + 0.7, this.env(t, 0.75 * v, 0.002, 0.6, this.sfx));
+    const sub = this.osc('sine', shielded ? 160 : 120, t, t + 0.7, this.env(t, 0.6 * v, 0.002, 0.6, this.sfx));
     sub.frequency.exponentialRampToValueAtTime(30, t + 0.5);
     if (shielded) {
       for (const k of [0, 7, 12]) this.osc('sine', hz(this.chordNow[0]! + 12 + k), t, t + 0.8, this.env(t, 0.1, 0.004, 0.7, this.reverb));
@@ -521,12 +526,29 @@ export class Engine {
     const n = this.chordNow;
     for (let i = 0; i < 14; i++) {
       const at = t + 0.12 + i * 0.062;
-      const g = this.env(at, 0.26, 0.002, 0.45, this.panned(Math.sin(i) * 0.7, this.sfx));
+      const g = this.env(at, 0.46, 0.002, 0.5, this.panned(Math.sin(i) * 0.7, this.sfx));
       g.connect(this.reverb);
       g.connect(this.echo);
       this.osc('sawtooth', hz(n[i % 3]! + 12 * Math.floor(i / 3)), at, at + 0.42, this.filt('lowpass', 3800, 2, g));
     }
     this.crash(t + 0.02);
+    this.dip(0.45, 1.5);
+  }
+
+  /** Lower the music for a moment, so that something important can be heard over it. */
+  private dip(to: number, seconds: number): void {
+    const t = this.ctx.currentTime;
+    const g = this.room.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(to, t, 0.03);
+    g.setTargetAtTime(1, t + seconds, 0.35);
+  }
+
+  /** A firewall switching: a rising buzz when it lights, a falling one when it dies. */
+  gate(lit: boolean): void {
+    const t = this.ctx.currentTime;
+    const o = this.osc('sawtooth', lit ? 90 : 180, t, t + 0.3, this.filt('lowpass', 1500, 5, this.env(t, 0.13, 0.01, 0.24, this.sfx)));
+    o.frequency.exponentialRampToValueAtTime(lit ? 210 : 70, t + 0.2);
   }
   lost(): void {
     this.cutStop(0.01);
@@ -560,7 +582,7 @@ export class Engine {
   ui(kind: 'move' | 'ok' | 'back'): void {
     const t = this.ctx.currentTime;
     const f = kind === 'move' ? 1250 : kind === 'ok' ? 660 : 440;
-    const o = this.osc('square', f, t, t + 0.12, this.filt('lowpass', 3000, 1, this.env(t, kind === 'move' ? 0.035 : 0.1, 0.001, kind === 'move' ? 0.03 : 0.1, this.sfx)));
+    const o = this.osc('square', f, t, t + 0.12, this.filt('lowpass', 3000, 1, this.env(t, kind === 'move' ? 0.06 : 0.17, 0.001, kind === 'move' ? 0.03 : 0.1, this.sfx)));
     if (kind !== 'move') o.frequency.setValueAtTime(kind === 'ok' ? f * 1.5 : f * 0.67, t + 0.045);
   }
 

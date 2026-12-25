@@ -45,7 +45,7 @@ export class Volume {
       new ShaderMaterial({
         ...glow,
         side: DoubleSide,
-        uniforms: { ...G, uSpan: { value: new Vector2(1, 1) }, uOrigin: { value: new Vector2() }, uReach: { value: 0 }, uA: { value: HALF_COLORS[0].clone() }, uB: { value: HALF_COLORS[1].clone() }, uGhost: { value: ghost ? 1 : 0 } },
+        uniforms: { ...G, uSpan: { value: new Vector2(1, 1) }, uOrigin: { value: new Vector2() }, uReach: { value: 0 }, uA: { value: HALF_COLORS[0].clone() }, uB: { value: HALF_COLORS[0].clone() }, uGhost: { value: ghost ? 1 : 0 } },
         vertexShader: `uniform vec2 uSpan; varying vec2 vP; void main(){ vP = (position.xy+.5)*uSpan; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
         fragmentShader: /* glsl */ `${NOISE}
           uniform vec2 uSpan, uOrigin; uniform float uReach, uGhost, uTime; uniform vec3 uA, uB; varying vec2 vP;
@@ -139,7 +139,9 @@ export class Volume {
             float along = dot(vP, abs(uDir)); if(uDir.x+uDir.y+uDir.z < 0.) along = dot(uS,abs(uDir)) - along; float sweep = t*30. - along; if(sweep < 0.) discard;
             float hot = exp(-sweep*.6)*exp(-t*1.2) + exp(-t*3.)*.3; vec2 q = min(p, s-p); float e = max(min(q.x,q.y), 0.);
             vec2 g = p*vec2(1.7,1.7); vec2 id = floor(g), f = fract(g); float h = hash21(id+uSeed+an.xy*31.); float win = step(.58,h)*step(.2,f.x)*step(f.x,.8)*step(.3,f.y)*step(f.y,.7); win = mix(win, .1, smoothstep(.4,1.,fwidth(g.x)+fwidth(g.y)));
-            float top = step(.5, an.y); vec3 c = uBase*(.16+.1*top) + uWin[int(h*9.)%3]*win*(1.-top)*(.16+.1*uBeat+uLift*.7) + uCol*(exp(-e*6.)*.16 + hot*.9); gl_FragColor = vec4(c, .3 + .1*top + uLift*.3); }`,
+            float top = step(.5, an.y); float storey = (1.-top)*(1.-smoothstep(.03,.09,abs(fract(vP.y/2.)-.5)*2.)); float far = 1.-smoothstep(.4,1.,fwidth(g.x)+fwidth(g.y));
+            vec3 c = uBase*(.3+.2*top) + uWin[int(h*9.)%3]*win*(1.-top)*(.5+.2*uBeat+uLift*.6) + uCol*(exp(-e*6.)*.3 + hot*.9 + storey*.16);
+            c += uWin[int(hash21(floor(p*.8)+uSeed)*3.)%3]*top*far*step(.72,hash21(floor(p*1.6)+uSeed))*.22; gl_FragColor = vec4(c, .5 + .1*top + uLift*.25); }`,
       });
   }
 
@@ -227,6 +229,14 @@ export class Volume {
       this.place(this.sheet, half, cut.normal, cut.origin);
       this.sheet.material.uniforms.uReach!.value = half.reach + 0.5;
     }
+    sim.cfg.wells?.forEach((p, k) => {
+      if (!sim.pulling[k]) return;
+      for (let i = 0; i < 4; i++) {
+        const f = (now * 0.45 + i / 4) % 1;
+        sprites.add(p[0], p[1], p[2], 4.6 * (1 - f) + 0.7, theme.rim, 1.1 * Math.sin(f * Math.PI), Shape.Ring);
+      }
+      sprites.add(p[0], p[1], p[2], 2.6, theme.rim, 0.8 + beat * 0.3, Shape.Glow);
+    });
     this.ghost.visible = false;
     if (!aim || cut) return;
     const half = sim.plan(aim.normal, ...aim.cell)[0]!;

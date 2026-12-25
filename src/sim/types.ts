@@ -57,6 +57,14 @@ export interface Room {
   hi: [number, number, number];
 }
 
+export interface Gate {
+  r: [number, number, number, number];
+  /** Seconds lit, seconds dark, and where in that cycle it starts. */
+  on: number;
+  off: number;
+  shift?: number;
+}
+
 export interface LevelConfig {
   w: number;
   h: number;
@@ -69,6 +77,14 @@ export interface LevelConfig {
   time: number;
   lives: number;
   target: number;
+  /** Percentages (0 to 1) that earn the third medal. Defaults to ten points above the target. */
+  overload?: number;
+  /** Ground where balls run faster, as [x, y, w, h]. Flat arenas only. */
+  slick?: [number, number, number, number][];
+  /** Force fields that switch on and off. Balls bounce off a lit one; walls pass through. */
+  gates?: Gate[];
+  /** Points that bend the path of every ball, as [x, y, z]. Capture one to put it out. */
+  wells?: [number, number, number][];
   /** Solid obstacles as [x, y, w, h]. Flat arenas only. */
   blocks?: [number, number, number, number][];
   pickups?: PickupKind[];
@@ -80,7 +96,10 @@ export interface LevelConfig {
 export type SimEvent =
   | { t: 'bounce'; ball: number; kind: BallKind; p: [number, number, number]; axis: Axis; dir: number }
   | { t: 'clack'; p: [number, number, number] }
-  | { t: 'cutStart'; normal: Axis; p: [number, number, number] }
+  /** `reach` is the distance to the far end, in cells. The cut may be over before anyone hears of it. */
+  | { t: 'cutStart'; normal: Axis; p: [number, number, number]; reach: number }
+  | { t: 'gate'; gate: number; lit: boolean }
+  | { t: 'wellOut'; well: number; p: [number, number, number]; points: number }
   | { t: 'halfDone'; half: number; normal: Axis; cells: number[]; origin: [number, number, number] }
   | { t: 'halfBroken'; half: number; normal: Axis; cells: number[]; p: [number, number, number]; shielded: boolean; ball: number }
   | { t: 'capture'; cells: number[]; gain: number; points: number; mult: number; pct: number; origin: [number, number, number]; normal: Axis }
@@ -96,6 +115,8 @@ export type SimEvent =
   | { t: 'lost'; reason: 'lives' | 'time' };
 
 export interface LevelBonus {
+  /** Share of the level's points added for ground above 80%, as a fraction. */
+  share: number;
   efficiency: number;
   time: number;
   lives: number;

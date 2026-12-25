@@ -24,6 +24,12 @@ export const FLICKER_DARK = 1.3;
 const SURGE_GAIN = 1.09;
 const SURGE_MAX = 1.9;
 const HUNTER_TURN = 2.6;
+const SLICK = 1.6;
+const WELL_PULL = 1.5;
+const WELL_REACH = 6.5;
+const WELL_POINTS = 1500;
+/** Captures smaller than this share of the arena score, but don't raise the multiplier. */
+export const BOLD = 0.06;
 export const FREEZE_TIME = 5;
 export const OVERCLOCK_TIME = 9;
 
@@ -70,12 +76,18 @@ export class Sim {
   captured = 0;
   total = 0;
   regions = 1;
-  /** Cells gained by the most recent cut, for the end-of-level medal. */
   status: 'play' | 'won' | 'lost' = 'play';
   events: SimEvent[] = [];
   private rng: Rng;
   private nextId = 1;
   private pickupClock: number;
+  /** Per cell: 0, or the number of the gate that covers it. Null when the level has none. */
+  private gateOf: Uint8Array | null = null;
+  private slickOf: Uint8Array | null = null;
+  /** Which gates are lit now. */
+  lit: boolean[] = [];
+  /** Which gravity wells still pull. */
+  pulling: boolean[] = [];
   /** Scratch space for flood fills, shared by all of them. */
   private mark: Int32Array;
   private stack: Int32Array;
@@ -96,6 +108,17 @@ export class Sim {
     this.lives = cfg.lives;
     this.rng = new Rng(cfg.seed);
     this.pickupClock = (cfg.pickupEvery ?? 12) * 0.55;
+    const cover = (rects: readonly (readonly number[])[], value: (k: number) => number) => {
+      const map = new Uint8Array(n);
+      rects.forEach(([x, y, rw, rh], k) => {
+        for (let j = y!; j < y! + rh!; j++) for (let i = x!; i < x! + rw!; i++) map[this.idx(i, j, 0)] = value(k);
+      });
+      return map;
+    };
+    if (cfg.gates) this.gateOf = cover(cfg.gates.map((g) => g.r), (k) => k + 1);
+    if (cfg.slick) this.slickOf = cover(cfg.slick, () => 1);
+    this.lit = (cfg.gates ?? []).map((_, k) => this.isLit(k));
+    this.pulling = (cfg.wells ?? []).map(() => true);
     if (!init) return;
     for (const [x, y, bw, bh] of cfg.blocks ?? []) {
       for (let j = y; j < y + bh; j++) for (let i = x; i < x + bw; i++) this.cells[this.idx(i, j, 0)] = Cell.Block;
@@ -148,6 +171,8 @@ export class Sim {
     s.nextId = this.nextId;
     s.pickupClock = this.pickupClock;
     s.rng = new Rng(this.rng.state);
+    s.lit = [...this.lit];
+    s.pulling = [...this.pulling];
     return s;
   }
 
@@ -169,6 +194,8 @@ export class Sim {
         this.flat ? 0.5 : this.rng.range(r + 0.5, this.d - r - 0.5),
       ];
       if (this.overlaps(p, r, Cell.Block)) continue;
+      if (this.gateOf && this.find(p, r, (_, i) => this.gateOf![i]! > 0) >= 0) continue;
+      if (this.cfg.wells?.some((q) => dist(p, q) < 4)) continue;
       const clear = this.balls.every((b) => dist(b.p, p) > b.r + r + (tries < 250 ? 4 : 0.2));
       if (!clear) continue;
       this.balls.push({
@@ -192,7 +219,7 @@ export class Sim {
     return this.find(p, r, (c) => c === state) >= 0;
   }
 
-  private find(p: readonly number[], r: number, test: (c: number) => boolean): number {
+  private find(p: readonly number[], r: number, test: (c: number, i: number) => boolean): number {
     const x0 = Math.max(0, Math.floor(p[0]! - r + EPS));
     const x1 = Math.min(this.w - 1, Math.floor(p[0]! + r - EPS));
     const y0 = Math.max(0, Math.floor(p[1]! - r + EPS));
@@ -203,13 +230,53 @@ export class Sim {
       for (let y = y0; y <= y1; y++)
         for (let x = x0; x <= x1; x++) {
           const i = this.idx(x, y, z);
-          if (test(this.cells[i]!)) return i;
+          if (test(this.cells[i]!, i)) return i;
         }
     return -1;
   }
 
+  private isLit(k: number): boolean {
+    const g = this.cfg.gates![k]!;
+    return (this.elapsed + (g.shift ?? 0)) % (g.on + g.off) < g.on;
+  }
+
+  private stepGates(): void {
+    for (let k = 0; k < this.lit.length; k++) {
+      const lit = this.isLit(k);
+      if (lit === this.lit[k]) continue;
+      this.lit[k] = lit;
+      this.events.push({ t: 'gate', gate: k, lit });
+    }
+  }
+
+  /** Bend a ball's path towards a point without changing its speed. */
+  private steer(b: Ball, goal: readonly number[], rate: number, dt: number): void {
+    const away = dist(b.p, goal);
+    if (away < 0.2) return;
+    const n = this.flat ? 2 : 3;
+    const mag = b.speed * Math.sqrt(n);
+    let len = 0;
+    for (let a = 0; a < n; a++) {
+      b.v[a]! += ((goal[a]! - b.p[a]!) / away) * mag * rate * dt;
+      len += b.v[a]! ** 2;
+    }
+    len = Math.sqrt(len) || 1;
+    for (let a = 0; a < n; a++) {
+      b.v[a]! *= mag / len;
+      // Keep every axis moving, so a ball can't settle into a dull straight line.
+      const min = mag * 0.22;
+      if (Math.abs(b.v[a]!) < min) b.v[a] = min * (Math.sign(b.v[a]!) || 1);
+    }
+  }
+
   private moveBall(b: Ball, dt: number): void {
     const axes = this.flat ? 2 : 3;
+    const { gateOf, slickOf } = this;
+    if (slickOf?.[this.idx(Math.floor(b.p[0]), Math.floor(b.p[1]), 0)]) dt *= SLICK;
+    // A gate that lights up around a ball lets that ball leave.
+    let inside = 0;
+    if (gateOf) this.find(b.p, b.r, (_, i) => ((inside |= gateOf[i] ? 1 << gateOf[i]! : 0), false));
+    const solid = (c: number, i: number) => c >= Cell.Wall || (!!gateOf?.[i] && this.lit[gateOf[i]! - 1]! && !(inside & (1 << gateOf[i]!)));
     for (let a = 0 as Axis; a < axes; a++) {
       const from = b.p[a];
       const step = b.v[a] * b.boost * dt;
@@ -224,7 +291,7 @@ export class Sim {
         blocked = true;
       } else {
         b.p[a] = to;
-        const hit = this.find(b.p, b.r, (c) => c >= Cell.Wall);
+        const hit = this.find(b.p, b.r, solid);
         if (hit >= 0) {
           const c = this.xyz(hit)[a];
           to = step > 0 ? c - b.r : c + 1 + b.r;
@@ -261,21 +328,7 @@ export class Sim {
         }
       }
     }
-    if (!goal || best < 0.2) return;
-    const n = this.flat ? 2 : 3;
-    const mag = b.speed * Math.sqrt(n);
-    let len = 0;
-    for (let a = 0; a < n; a++) {
-      b.v[a]! += ((goal[a]! - b.p[a]!) / best) * mag * HUNTER_TURN * dt;
-      len += b.v[a]! ** 2;
-    }
-    len = Math.sqrt(len);
-    for (let a = 0; a < n; a++) {
-      b.v[a]! *= mag / len;
-      // Keep every axis moving, so a hunter can't settle into a dull straight line.
-      const min = mag * 0.22;
-      if (Math.abs(b.v[a]!) < min) b.v[a] = min * (Math.sign(b.v[a]!) || 1);
-    }
+    if (goal) this.steer(b, goal, HUNTER_TURN, dt);
   }
 
   private collideBalls(): void {
@@ -365,8 +418,9 @@ export class Sim {
     const no = this.canCut(x, y, z);
     if (no) return no;
     this.cuts++;
-    this.cut = { id: this.cuts, normal, origin: [x, y, z], halves: this.plan(normal, x, y, z), age: 0 };
-    this.events.push({ t: 'cutStart', normal, p: [x + 0.5, y + 0.5, z + 0.5] });
+    const halves = this.plan(normal, x, y, z);
+    this.cut = { id: this.cuts, normal, origin: [x, y, z], halves, age: 0 };
+    this.events.push({ t: 'cutStart', normal, p: [x + 0.5, y + 0.5, z + 0.5], reach: Math.max(...halves.map((h) => h.maxDist)) });
     return null;
   }
 
@@ -556,19 +610,21 @@ export class Sim {
     this.captured = now;
     const gain = now - was;
     if (gain > 0 && filled.length) {
-      const points = Math.round(gain * 10 * this.balls.length * this.mult * (this.flat ? 1 : 0.2));
+      // Bold cuts pay twice: more ground, and more for each piece of it.
+      const share = gain / this.total;
+      const points = Math.round(share * 6000 * (0.5 + 3 * share) * this.balls.length * this.mult);
       this.score += points;
       this.events.push({
         t: 'capture',
         cells: filled,
-        gain: gain / this.total,
+        gain: share,
         points,
         mult: this.mult,
         pct: this.pct,
         origin: cut.origin,
         normal: cut.normal,
       });
-      this.mult = Math.min(MAX_MULT, this.mult + 1);
+      this.mult = Math.min(MAX_MULT, this.mult + (share >= 0.35 ? 3 : share >= 0.18 ? 2 : share >= BOLD ? 1 : 0));
     }
     if (this.regions > before) {
       const points = 250 * (this.regions - before) * this.mult;
@@ -576,6 +632,7 @@ export class Sim {
       this.events.push({ t: 'isolate', regions: this.regions, points });
     }
     this.takePickups();
+    this.sealWells();
     if (cut.halves.every((h) => h.state !== 'growing')) this.cut = null;
     if (this.status === 'play' && this.pct >= this.cfg.target) {
       this.status = 'won';
@@ -598,6 +655,16 @@ export class Sim {
       else if (p.kind === 'life') this.lives++;
       else this.score += 2500;
       return false;
+    });
+  }
+
+  private sealWells(): void {
+    this.cfg.wells?.forEach((p, k) => {
+      if (!this.pulling[k] || this.cells[this.idx(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2]))]! < Cell.Wall) return;
+      this.pulling[k] = false;
+      const points = WELL_POINTS * this.mult;
+      this.score += points;
+      this.events.push({ t: 'wellOut', well: k, p: [...p], points });
     });
   }
 
@@ -651,6 +718,7 @@ export class Sim {
         this.events.push({ t: 'effectEnd', effect: key });
       }
     }
+    this.stepGates();
     const bdt = dt * (this.freeze > 0 ? 0.3 : 1);
     this.growCut(dt);
     if (this.status !== 'play') return;
@@ -664,6 +732,9 @@ export class Sim {
         }
       } else if (b.kind === 'surge') b.boost = Math.max(1, b.boost - 0.12 * bdt);
       else if (b.kind === 'hunter') this.steerHunter(b, bdt);
+      this.cfg.wells?.forEach((q, k) => {
+        if (this.pulling[k]) this.steer(b, q, WELL_PULL * Math.exp(-dist(b.p, q) / WELL_REACH), bdt);
+      });
       this.moveBall(b, bdt);
     }
     this.collideBalls();
@@ -671,14 +742,24 @@ export class Sim {
     if (this.status === 'play') this.stepPickups(dt);
   }
 
-  /** End-of-level bonus. As in the original, it pays most for one greedy last cut. */
+  /** Ground needed for the third medal. */
+  get overload(): number {
+    return this.cfg.overload ?? Math.min(0.96, this.cfg.target + 0.1);
+  }
+
+  /**
+   * End-of-level bonus. As in the original, it pays most for one greedy last cut: every percent
+   * above the target adds to the points of the whole level, and the last ones add far more.
+   */
   bonus(): LevelBonus {
     const n = this.balls.length;
-    const p = this.pct * 100;
-    const efficiency = Math.round((Math.max(0, p - 80) * 100 + Math.max(0, p - 90) * 250) * n);
-    const time = Math.floor(this.timeLeft) * 10 * n;
+    const over = (this.pct - this.cfg.target) * 100;
+    const share = (Math.max(0, over - 5) * 3 + Math.max(0, over - 15) * 6) / 100;
+    const efficiency = Math.round(this.score * share);
+    // A quick finish is worth up to half the level's points.
+    const time = Math.round(this.score * 0.5 * (this.timeLeft / this.cfg.time) ** 2) + Math.floor(this.timeLeft) * 5 * n;
     const lives = this.lives * 500;
-    return { efficiency, time, lives, total: efficiency + time + lives };
+    return { share, efficiency, time, lives, total: efficiency + time + lives };
   }
 }
 

@@ -44,7 +44,7 @@ void main(){
   if(ab > .0004){ col.r = texture(tSrc, uv + c*ab).r; col.g = texture(tSrc, uv).g; col.b = texture(tSrc, uv - c*ab).b; }
   else col = texture(tSrc, uv).rgb;
   col = max(col, 0.) + max(texture(tBloom, uv).rgb, 0.) * uBloom;
-  col += uFlash + uEdge*smoothstep(.2,.5,dot(c,c));
+  col += uFlash*mix(.3, 1.3, smoothstep(.08,.45,dot(c,c)*1.4)) + uEdge*smoothstep(.2,.5,dot(c,c));
   // Filmic shoulder on the brightest channel, so that neon keeps its hue, with a little bleed to white.
   float m = max(col.r, max(col.g, col.b));
   float t = 1. - exp(-m*1.18); vec3 hue = col / max(m, 1e-4);
@@ -106,6 +106,11 @@ export class Post {
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.final);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
+  }
+
+  /** Forget the current targets, so that the next resize makes new ones. */
+  reset(): void {
+    this.samples = -1;
   }
 
   resize(w: number, h: number, samples: number): void {

@@ -74,8 +74,8 @@ export class View {
   /** True when the flat board is shown on its side, in tall windows. */
   turned = false;
   private css = { w: 1, h: 1 };
-  /** Screen area kept free for the HUD, in fractions of the height. */
-  private safe = { top: 0.12, bottom: 0.11 };
+  /** Pixels at the top and bottom kept free for the HUD, which knows its own size. */
+  private safe = { top: 90, bottom: 90 };
   settings: ViewSettings = { quality: 'auto', shake: 1, flash: true, scan: true };
   private ray = new Raycaster();
 
@@ -112,6 +112,12 @@ export class View {
     this.frame();
   }
 
+  /** The browser gave the graphics card back: everything on it has to be sent again. */
+  restore(): void {
+    this.post.reset();
+    this.resize();
+  }
+
   get bufferSize(): [number, number] {
     return [this.post.target.width, this.post.target.height];
   }
@@ -136,7 +142,8 @@ export class View {
     this.scene.add(this.backdrop.group);
   }
 
-  load(sim: Sim, theme: ThemeId): void {
+  /** `quick` skips the entrance, for trying a level again. */
+  load(sim: Sim, theme: ThemeId, quick = false): void {
     this.setTheme(theme);
     this.unload();
     this.sim = sim;
@@ -150,14 +157,26 @@ export class View {
     this.actors = new Actors(sim);
     this.content.add(this.actors.group);
     this.particles.clear();
-    this.rise = 0;
+    // In a core nothing may hide a ball, so there they are drawn over everything.
+    this.sprites.mesh.material.depthTest = sim.flat;
+    this.rise = quick ? 0.55 : 0;
     this.riseTo = 1;
     this.lift = 0;
     this.desat = 0;
-    this.yaw = sim.flat ? 0 : -0.62 - 0.9;
+    this.yaw = sim.flat ? 0 : quick ? -0.62 : -0.62 - 0.9;
     this.yawTo = sim.flat ? 0 : -0.62;
     this.frame();
     this.warm();
+  }
+
+  /** Show something that happened before the level was loaded. */
+  replay(e: SimEvent): void {
+    this.board?.onEvent(e);
+  }
+
+  setSafe(safe: { top: number; bottom: number }): void {
+    this.safe = safe;
+    this.frame();
   }
 
   private unload(): void {
@@ -201,8 +220,8 @@ export class View {
     if (this.turned) this.content.position.set(sim.h / 2, -sim.w / 2, 0);
     else this.content.position.set(-sim.w / 2, -sim.h / 2, sim.flat ? 0 : -sim.d / 2);
     const [bw, bh] = this.turned ? [sim.h, sim.w] : [sim.w, sim.h];
-    // On phones the buttons sit below the progress bar and need more room.
-    const safe = { top: this.safe.top, bottom: aspect < 0.8 ? 0.2 : sim.flat ? this.safe.bottom : 0.135 };
+    // A core turns, so its lowest corner needs some air above the bar.
+    const safe = { top: this.safe.top / this.css.h, bottom: Math.min(0.4, this.safe.bottom / this.css.h + (sim.flat ? 0 : 0.02)) };
     pose.fov = FOV;
     pose.tilt = sim.flat ? (aspect < 0.9 ? -0.3 : -0.6) : 0.34;
     const cam = new PerspectiveCamera(pose.fov, aspect, 0.5, 1000);
@@ -354,6 +373,18 @@ export class View {
     return [((v.x + 1) / 2) * this.css.w, ((1 - v.y) / 2) * this.css.h];
   }
 
+  /** On screen, does this axis run right (1) or left (-1)? Upward counts as right. */
+  facing(axis: Axis): number {
+    const { sim } = this;
+    if (!sim) return 1;
+    const a = [sim.w / 2, sim.h / 2, sim.d / 2];
+    const b = [...a];
+    b[axis]! += 1;
+    const [x0, y0] = this.project(a);
+    const [x1, y1] = this.project(b);
+    return x1 - x0 - (y1 - y0) * 0.4 < 0 ? -1 : 1;
+  }
+
   /** Horizontal screen position from -1 to 1, for stereo sound. */
   pan(p: readonly number[]): number {
     return MathUtils.clamp((this.project(p)[0] / this.css.w) * 2 - 1, -1, 1);
@@ -421,7 +452,7 @@ export class View {
         actors.pop(up(e.p), c, 6);
         actors.pop(up(e.p), WHITE, 3);
         actors.flash(e.ball, 1.6);
-        this.kick(e.shielded ? 0.4 : 0.85, e.shielded ? 0.02 : 0.06);
+        this.kick(e.shielded ? 0.4 : 0.8, e.shielded ? 0.008 : 0.02);
         this.blaze(c, e.shielded ? 0.12 : 0.3);
         const [sx, sy] = this.project(e.p);
         (this.post.final.uniforms.uFocus!.value as Vector2).set(sx / this.css.w, 1 - sy / this.css.h);
@@ -436,7 +467,7 @@ export class View {
           const c = this.theme.windows[i % 3]!;
           fx.emit(up([q[0] + Math.random(), q[1] + Math.random(), q[2] + Math.random()]), [(Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, sim.flat ? 7 + Math.random() * 11 : (Math.random() - 0.5) * 6], c, 1.9, 0.7 + Math.random() * 0.7, 0.13, 1.6);
         }
-        this.kick(0.12 + k * 0.4, 0.008 + k * 0.02);
+        this.kick(0.12 + k * 0.4, 0.003 + k * 0.007);
         this.blaze(this.theme.rim, 0.03 + k * 0.1);
         break;
       }
@@ -448,15 +479,20 @@ export class View {
         actors.pop(up(e.pickup.p), PICKUP_COLORS[e.pickup.kind], 4);
         if (e.pickup.kind === 'freeze') this.blaze(PICKUP_COLORS.freeze, 0.14);
         break;
+      case 'wellOut':
+        fx.burst(up(e.p), 120, 20, this.theme.rim, 3, 1.1, 0.16);
+        actors.pop(up(e.p), this.theme.rim, 9);
+        this.kick(0.4, 0.01);
+        break;
       case 'split':
         fx.burst(up(e.p), 40, 13, BALL_COLORS.splitter, 2.6, 0.6, 0.13);
         break;
       case 'won':
-        this.kick(0.5, 0.03);
+        this.kick(0.5, 0.014);
         this.blaze(WHITE, 0.3);
         break;
       case 'lost':
-        this.kick(0.9, 0.08);
+        this.kick(0.9, 0.03);
         break;
       default:
     }
@@ -498,7 +534,18 @@ export class View {
     sprites.add(c[0]!, c[1]!, z, 0.95, aim.ok ? WHITE : DANGER, 1.5, Shape.Cross, 0, 0.6);
   }
 
-  render(dt: number, alpha: number, aim: AimState | null, beat: number, real: number): void {
+  /** The coach's suggestion: a pulsing target on the exact spot, and the wall it would build. */
+  private drawMark(m: { normal: Axis; cell: [number, number, number] }): void {
+    const [x, y] = m.cell;
+    const k = (G.uTime.value * 2.2) % 1;
+    const t = 0.5 + 0.5 * Math.sin(G.uTime.value * 22);
+    this.sprites.add(x + 0.5, y + 0.5, 0.6, 1.1 + 2.6 * (1 - k), PICKUP_COLORS.overclock, 2.2 * k, Shape.Ring, 0, 0.8);
+    this.sprites.add(x + 0.5, y + 0.5, 0.6, 1.25, PICKUP_COLORS.overclock, 2 + t, Shape.Ring, 0, 0.8);
+    this.sprites.add(x + 0.5, y + 0.5, 0.6, 3.2, PICKUP_COLORS.overclock, 0.5, Shape.Glow, 0, 0.8);
+    this.drawAim({ normal: m.normal, cell: m.cell, ok: true });
+  }
+
+  render(dt: number, alpha: number, aim: AimState | null, beat: number, real: number, mark: { normal: Axis; cell: [number, number, number] } | null = null): void {
     const { sim, actors } = this;
     this.shotTime += real;
     G.uTime.value += dt;
@@ -523,6 +570,8 @@ export class View {
       if (sim.cut && sim.status === 'play') this.sparks(sim, dt);
       if (this.board) {
         if (aim && !sim.cut) this.drawAim(aim);
+        if (mark && !sim.cut) this.drawMark(mark);
+        this.board.zones(this.rise, this.lines, this.sprites);
         this.board.update(dt, this.rise, this.lift);
       }
       this.volume?.update(dt, this.rise, this.lift, this.lines, this.sprites, eye.toArray(), aim);
@@ -590,7 +639,7 @@ export class View {
           const j = Math.max(0, h.grown - 1 - Math.floor(Math.random() * 14));
           const q = sim.xyz(h.cells[j]!);
           const v = [0, 1, 2].map(() => (Math.random() - 0.5) * 8);
-          this.particles.emit([q[0] + 0.5, q[1] + 0.5, q[2] + 0.5], v, HALF_COLORS[i % 2]!, 2, 0.35, 0.08, 3);
+          this.particles.emit([q[0] + 0.5, q[1] + 0.5, q[2] + 0.5], v, HALF_COLORS[0], 2, 0.35, 0.08, 3);
         }
       }
     });

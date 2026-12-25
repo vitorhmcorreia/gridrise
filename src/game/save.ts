@@ -17,11 +17,30 @@ export interface Settings {
   flash: boolean;
   scan: boolean;
   openAll: boolean;
+  muted: boolean;
+  /** Game speed: 1, or slower for anyone who wants more time to think. */
+  speed: number;
+}
+export type RunKind = 'flat' | 'volume' | 'daily';
+/** A run waiting to be continued, from the start of level `n`. */
+export interface SavedRun {
+  n: number;
+  seed: number;
+  score: number;
+}
+export interface RunRecord {
+  score: number;
+  level: number;
+  day: number;
 }
 export interface SaveData {
   v: 1;
   levels: Record<string, LevelRecord>;
-  best: { flat: number; flatLevel: number; volume: number; volumeLevel: number };
+  /** The five best runs of each endless mode, best first. */
+  top: { flat: RunRecord[]; volume: RunRecord[] };
+  runs: Partial<Record<RunKind, SavedRun>>;
+  /** Where automatic quality settled last time. */
+  auto: { mp: number; samples: number } | null;
   /** Best daily run, and the day it belongs to. */
   daily: { day: number; score: number; level: number };
   hints: string[];
@@ -35,10 +54,12 @@ export function fresh(calm = false): SaveData {
   return {
     v: 1,
     levels: {},
-    best: { flat: 0, flatLevel: 0, volume: 0, volumeLevel: 0 },
+    top: { flat: [], volume: [] },
+    runs: {},
+    auto: null,
     daily: { day: 0, score: 0, level: 0 },
     hints: [],
-    settings: { music: 0.7, sfx: 0.8, quality: 'auto', shake: calm ? 0.2 : 1, flash: !calm, scan: true, openAll: false },
+    settings: { music: 0.7, sfx: 0.8, quality: 'auto', shake: calm ? 0.2 : 1, flash: !calm, scan: true, openAll: false, muted: false, speed: 1 },
   };
 }
 
@@ -61,10 +82,19 @@ export function parse(raw: string | null, calm = false): SaveData {
     s.shake = unit(s.shake, base.settings.shake);
     if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(s.quality)) s.quality = 'auto';
     const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
-    const best = { flat: count(d.best?.flat), flatLevel: count(d.best?.flatLevel), volume: count(d.best?.volume), volumeLevel: count(d.best?.volumeLevel) };
+    const list = (v: unknown): RunRecord[] =>
+      (Array.isArray(v) ? v : []).filter((r): r is RunRecord => !!r && [r.score, r.level, r.day].every(Number.isFinite)).slice(0, 5);
+    const top = { flat: list(d.top?.flat), volume: list(d.top?.volume) };
+    const runs: SaveData['runs'] = {};
+    for (const k of ['flat', 'volume', 'daily'] as const) {
+      const r = d.runs?.[k];
+      if (r && [r.n, r.seed, r.score].every(Number.isFinite) && r.n >= 1) runs[k] = { n: Math.floor(r.n), seed: r.seed, score: r.score };
+    }
+    const auto = d.auto && d.auto.mp >= 0.4 && d.auto.mp <= 6 && [0, 2, 4].includes(d.auto.samples) ? { mp: d.auto.mp, samples: d.auto.samples } : null;
+    s.speed = [0.7, 0.85, 1].includes(s.speed) ? s.speed : 1;
     const daily = { day: count(d.daily?.day), score: count(d.daily?.score), level: count(d.daily?.level) };
-    for (const k of ['flash', 'scan', 'openAll'] as const) if (typeof s[k] !== 'boolean') s[k] = base.settings[k];
-    return { v: 1, levels, best, daily, hints: Array.isArray(d.hints) ? d.hints.filter((h) => typeof h === 'string') : [], settings: s };
+    for (const k of ['flash', 'scan', 'openAll', 'muted'] as const) if (typeof s[k] !== 'boolean') s[k] = base.settings[k];
+    return { v: 1, levels, top, runs, auto, daily, hints: Array.isArray(d.hints) ? d.hints.filter((h) => typeof h === 'string') : [], settings: s };
   } catch {
     return base;
   }
@@ -95,6 +125,22 @@ export class Save {
     this.data.levels[id] = { score: Math.max(r.score, old?.score ?? 0), pct: Math.max(r.pct, old?.pct ?? 0), medals: r.medals | (old?.medals ?? 0) };
     this.write();
     return { best, gained };
+  }
+  /** Keep the result of a finished run. Returns true when it is the best so far. */
+  finishRun(kind: RunKind, r: RunRecord): boolean {
+    delete this.data.runs[kind];
+    let best: boolean;
+    if (kind === 'daily') {
+      const old = this.data.daily.day === r.day ? this.data.daily : { score: 0, level: 0 };
+      best = r.score > old.score;
+      this.data.daily = { day: r.day, score: Math.max(r.score, old.score), level: Math.max(r.level, old.level) };
+    } else {
+      const list = this.data.top[kind];
+      best = r.score > (list[0]?.score ?? 0);
+      if (r.score > 0) this.data.top[kind] = [...list, r].sort((a, b) => b.score - a.score).slice(0, 5);
+    }
+    this.write();
+    return best;
   }
   unlocked(id: string): boolean {
     if (this.data.settings.openAll) return true;

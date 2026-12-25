@@ -4,23 +4,19 @@ import type { AimState, View } from '../render/view';
 import { Bot, PERFECT } from '../sim/bot';
 import { dailyLevel, endlessLevel, levelById, LEVELS, SECTORS, sectorOf, today, type LevelDef, type ThemeId } from '../sim/levels';
 import { Sim, STEP } from '../sim/sim';
-import type { Axis, SimEvent } from '../sim/types';
-import { PICKUP_INFO } from '../ui/text';
-import { fmt } from '../ui/dom';
+import type { Axis } from '../sim/types';
 import { Ui } from '../ui/ui';
-import { fresh, MEDAL, type Save, type Settings } from './save';
+import { Coach } from './coach';
+import { cue } from './cues';
+import { fresh, MEDAL, type RunKind, type Save, type SavedRun, type Settings } from './save';
 
 type Phase = 'attract' | 'intro' | 'play' | 'paused' | 'ending' | 'result';
-interface Run {
-  kind: 'level' | 'flat' | 'volume' | 'daily';
-  n: number;
-  /** For a daily run, the day. */
-  seed: number;
-  /** Score brought in from earlier endless levels. */
-  score: number;
+interface Run extends SavedRun {
+  kind: 'level' | RunKind;
 }
-type RunKind = Exclude<Run['kind'], 'level'>;
 const THEME_ORDER: ThemeId[] = ['sunset', 'harbor', 'mainframe', 'horizon'];
+/** A click made while a wall is still growing counts if the wall finishes within this many seconds. */
+const BUFFER = 0.14;
 
 /** Ties simulation, view, sound and interface together. It holds the only game state machine. */
 export class Game {
@@ -29,7 +25,6 @@ export class Game {
   sim!: Sim;
   level!: LevelDef;
   private run: Run = { kind: 'level', n: 1, seed: 1, score: 0 };
-  readonly audio = new Audio();
   readonly ui: Ui;
   readonly input: Input;
   private acc = 0;
@@ -43,9 +38,14 @@ export class Game {
   private botClock = 0;
   private lowTick = 99;
   private wait = false;
+  /** Seconds the level card stays up. */
+  private card = 0;
   private wasPct = 0;
+  private coach: Coach | null = null;
+  private queued: { aim: AimState; left: number } | null = null;
+  private armed = 0;
 
-  constructor(readonly view: View, readonly save: Save, root: HTMLElement) {
+  constructor(readonly view: View, readonly save: Save, root: HTMLElement, readonly audio = new Audio()) {
     this.ui = new Ui(root, save, {
       play: (id) => this.start({ kind: 'level', n: 1, seed: 1, score: 0 }, levelById(id)!),
       endless: (kind) => this.startRun(kind),
@@ -82,24 +82,32 @@ export class Game {
       rotate: () => this.rotate(),
       yaw: (d) => this.yaw(d),
       nudge: (dx, dy) => this.nudge(dx, dy),
+      glide: (dx, dy) => {
+        const { innerWidth: w, innerHeight: h } = window;
+        const [x, y] = this.pointer ?? [w / 2, h / 2];
+        const k = Math.max(w, h) * 0.75;
+        this.pointer = [Math.max(0, Math.min(w, x + dx * k)), Math.max(0, Math.min(h, y + dy * k))];
+        this.keyAim = false;
+      },
       pause: () => {
         if (this.ui.escape()) return;
         if (this.phase === 'play') this.pause();
         else if (this.phase === 'intro') this.toTitle();
       },
-      restart: () => this.restart(),
-      mute: () => this.settings({ music: save.data.settings.music || save.data.settings.sfx ? 0 : 0.7, sfx: save.data.settings.music || save.data.settings.sfx ? 0 : 0.8 }),
+      restart: () => this.askRestart(),
+      mute: () => {
+        this.settings({ muted: !save.data.settings.muted });
+        if (this.phase !== 'attract') this.ui.banner(save.data.settings.muted ? 'Sound off' : 'Sound on');
+      },
     });
     this.ui.touch = this.input.touch;
     const wake = () => this.audio.unlock();
     window.addEventListener('pointerdown', wake);
     window.addEventListener('keydown', wake);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.phase === 'play') this.pause();
+      if (document.hidden) this.pause();
     });
-    window.addEventListener('blur', () => {
-      if (this.phase === 'play') this.pause();
-    });
+    window.addEventListener('blur', () => this.pause());
     this.settings({});
   }
 
@@ -116,31 +124,49 @@ export class Game {
     const cleared = LEVELS.filter((l) => this.save.data.levels[l.id]);
     const first = this.phase === 'attract' && !this.sim;
     const id = first || !cleared.length ? 'sunset' : theme;
-    this.sim = new Sim({ ...levelById('1-3')!, balls: ['ion', 'ion', 'surge', 'flicker'], lives: 99, time: 999, pickups: [], seed: (Math.random() * 1e9) | 0 });
+    this.sim = new Sim({ ...levelById('1-2')!, balls: ['ion', 'ion', 'surge', 'flicker'], lives: 99, time: 999, seed: (Math.random() * 1e9) | 0 });
     this.bot = new Bot((Math.random() * 1e9) | 0, { ...PERFECT, tries: 5, greed: 0.09 });
     this.phase = 'attract';
     this.phaseTime = 0;
     this.input.enabled = false;
+    this.coach = null;
+    // Play ahead, so that the title already has a city rising on it.
+    for (let i = 0; i < 4000 && this.sim.pct < 0.3; i++) {
+      if (i % 24 === 0 && !this.sim.cut) {
+        const a = this.bot.choose(this.sim);
+        if (a && a.value > 0.05 && this.sim.pct + a.value < 0.6) this.sim.startCut(a.normal, a.x, a.y, a.z);
+      }
+      this.sim.step();
+    }
+    const past = this.sim.drain().filter((e) => e.t === 'halfDone' || e.t === 'capture');
     this.view.load(this.sim, id);
+    for (const e of past) this.view.replay(e);
     this.view.setShot('menu', first);
     this.audio.song(id);
     this.audio.intensity = 0;
   }
 
-  startRun(kind: RunKind): void {
-    this.begun(kind, 1, kind === 'daily' ? today() : (Math.random() * 2 ** 31) | 0, 0);
+  /** Continue a run of this kind where it was left, or begin a new one. */
+  startRun(kind: RunKind, anew = false): void {
+    const old = this.save.data.runs[kind];
+    if (old && !anew && (kind !== 'daily' || old.seed === today())) this.begun(kind, old);
+    else this.begun(kind, { n: 1, seed: kind === 'daily' ? today() : (Math.random() * 2 ** 31) | 0, score: 0 });
   }
-  private begun(kind: RunKind, n: number, seed: number, score: number): void {
-    this.start({ kind, n, seed, score }, kind === 'daily' ? dailyLevel(n, seed) : endlessLevel(n, kind === 'volume', seed));
+  private begun(kind: RunKind, r: SavedRun, quick = false): void {
+    if (r.n > 1) this.save.data.runs[kind] = { n: r.n, seed: r.seed, score: r.score };
+    else delete this.save.data.runs[kind];
+    this.save.write();
+    this.start({ kind, ...r }, kind === 'daily' ? dailyLevel(r.n, r.seed) : endlessLevel(r.n, kind === 'volume', r.seed), quick);
   }
 
-  start(run: Run, level: LevelDef): void {
+  /** `quick` is for trying again: no card, and control almost at once. */
+  start(run: Run, level: LevelDef, quick = false): void {
     this.run = run;
     this.level = level;
     this.bot = null;
     const theme = run.kind === 'level' ? sectorOf(level.id).theme : THEME_ORDER[(Math.floor((run.n - 1) / 3) + (run.kind === 'daily' ? run.seed : 0)) % 4]!;
     this.sim = new Sim(level);
-    this.view.load(this.sim, theme);
+    this.view.load(this.sim, theme, quick);
     this.view.setShot('play');
     this.audio.engine?.setMuffled(false);
     this.audio.song(theme);
@@ -153,21 +179,36 @@ export class Game {
     this.normal = 0;
     this.lowTick = 99;
     this.wasPct = 0;
+    this.armed = 0;
+    this.queued = null;
     this.input.enabled = false;
-    const key = level.hint;
-    const hint = key && !this.save.data.hints.includes(key) ? key : null;
-    this.wait = !!hint;
+    const hint = [level.hint].find((k) => k && !this.save.data.hints.includes(k)) ?? null;
+    this.wait = !!hint && !quick;
+    this.card = quick ? 0.32 : 1.9;
     this.ui.touch = this.input.touch;
+    this.coach = level.id === '1-1' && !this.save.data.hints.includes('coach') ? new Coach(this.input.touch) : null;
     this.ui.startHud(level, this.sim, run.score);
-    this.ui.intro(level, { hint, endless: run.kind === 'level' ? false : run.kind, wait: this.wait });
+    if (quick) this.ui.hide();
+    else this.ui.intro(level, { hint, endless: run.kind === 'level' ? false : run.kind, wait: this.wait });
+    this.fit();
+  }
+
+  /** Keep the arena clear of the HUD, whatever shape the window has. */
+  fit(): void {
+    const safe = this.ui.safe();
+    if (safe) this.view.setSafe(safe);
+  }
+
+  private learn(key: string): boolean {
+    if (this.save.data.hints.includes(key)) return false;
+    this.save.data.hints.push(key);
+    this.save.write();
+    return true;
   }
 
   private begin(): void {
     if (this.phase !== 'intro' || this.phaseTime < 0.25) return;
-    if (this.level.hint && this.wait) {
-      this.save.data.hints.push(this.level.hint);
-      this.save.write();
-    }
+    if (this.level.hint && this.wait) this.learn(this.level.hint);
     this.ui.hide();
     this.phase = 'play';
     this.phaseTime = 0;
@@ -179,9 +220,10 @@ export class Game {
     if (this.phase !== 'play') return;
     this.phase = 'paused';
     this.input.enabled = false;
+    this.queued = null;
     this.audio.engine?.cutStop();
     this.audio.engine?.setMuffled(true);
-    this.ui.pause();
+    this.ui.pause(this.run.kind !== 'level');
   }
   private resume(): void {
     if (this.phase !== 'paused') return;
@@ -189,20 +231,39 @@ export class Game {
     this.input.enabled = true;
     this.audio.engine?.setMuffled(false);
     this.ui.hide();
+    this.ui.setHud(true);
+    this.fit();
+    // Ease back in: nobody should have to be ready the instant a menu closes.
+    this.slow = { scale: 0.04, hold: 0.45 };
+    const { cut } = this.sim;
+    if (cut) {
+      const left = Math.max(...cut.halves.map((x) => (x.state === 'growing' ? x.maxDist - x.reach : 0)));
+      this.audio.engine?.cutStart(this.view.pan(cut.origin), left / this.level.build + 0.8);
+    }
+  }
+
+  /** A stray key should not end a long run, so there it has to be pressed twice. */
+  private askRestart(): void {
+    if (this.phase !== 'play' && this.phase !== 'paused') return;
+    if (this.run.kind !== 'level' && this.run.score + this.sim.score > 0 && this.armed <= 0) {
+      this.armed = 2.5;
+      this.ui.banner('Press R again to end this run', 'win');
+      return;
+    }
+    this.restart();
   }
   private restart(): void {
     if (this.phase === 'attract') return;
-    if (this.run.kind === 'level') this.start(this.run, this.level);
-    else this.startRun(this.run.kind);
+    if (this.run.kind === 'level') return this.start(this.run, this.level, true);
+    // Points already made still count.
+    if (this.phase !== 'result') this.save.finishRun(this.run.kind, { score: this.run.score + this.sim.score, level: this.run.n, day: this.run.kind === 'daily' ? this.run.seed : today() });
+    this.startRun(this.run.kind, true);
   }
   private next(): void {
-    if (this.run.kind !== 'level') {
-      this.begun(this.run.kind, this.run.n + 1, this.run.seed, this.run.score);
-      return;
-    }
-    const i = LEVELS.findIndex((l) => l.id === this.level.id);
-    const n = LEVELS[i + 1];
-    if (n) this.start(this.run, n);
+    const { kind, n, seed, score } = this.run;
+    if (kind !== 'level') return this.begun(kind, { n: n + 1, seed, score });
+    const up = LEVELS[LEVELS.findIndex((l) => l.id === this.level.id) + 1];
+    if (up) this.start(this.run, up);
     else this.toTitle();
   }
 
@@ -210,7 +271,7 @@ export class Game {
     Object.assign(this.save.data.settings, s);
     this.save.write();
     const d = this.save.data.settings;
-    this.audio.setVolumes(d.music, d.sfx);
+    this.audio.setVolumes(d.muted ? 0 : d.music, d.muted ? 0 : d.sfx);
     this.view.applySettings({ quality: d.quality, shake: d.shake, flash: d.flash, scan: d.scan });
   }
 
@@ -220,6 +281,9 @@ export class Game {
     if (this.phase !== 'play') return;
     const n = this.sim.flat ? 2 : 3;
     this.normal = ((this.normal + 1) % n) as Axis;
+    this.coach?.turned();
+    // A cell chosen for the old direction may not suit the new one.
+    if (this.keyAim && this.cell) this.cell = this.sim.nearestStart(this.normal, this.cell);
     this.audio.engine?.ui('move');
   }
   private yaw(d: number): void {
@@ -239,6 +303,7 @@ export class Game {
       // Left and right slide the cut. Up and down move to the next room when there is one.
       const rooms = sim.rooms();
       const n = this.normal;
+      dx = dx && dx * this.view.facing(n);
       const now = rooms.findIndex((r) => c.every((v, i) => v >= r.lo[i]! && v < r.hi[i]!));
       const room = rooms[dy && rooms.length > 1 ? (now + dy + rooms.length) % rooms.length : Math.max(0, now)]!;
       const mid = room.lo.map((v, i) => (v + room.hi[i]!) >> 1) as [number, number, number];
@@ -262,82 +327,38 @@ export class Game {
     if (this.phase !== 'play') return;
     const a = this.aim();
     if (!a) return;
-    const no = this.sim.startCut(a.normal, ...a.cell);
-    if (no === 'busy') return;
-    if (no) this.audio.engine?.deny();
+    if (this.sim.cut) this.queued = { aim: a, left: BUFFER };
+    else this.cut(a);
+  }
+  private cut(a: AimState): void {
+    if (this.sim.startCut(a.normal, ...a.cell)) this.audio.engine?.deny();
   }
 
   private slowmo(scale: number, hold: number): void {
     if (scale < this.slow.scale || this.slow.hold <= 0) this.slow = { scale, hold };
   }
 
-  private handle(e: SimEvent): void {
-    const { view, ui, sim } = this;
-    view.onEvent(e);
-    if (this.phase === 'attract') return;
-    const sfx = this.audio.engine;
-    const popAt = (p: readonly number[], text: string, cls = '') => ui.pop(...view.project(p), text, cls);
-    switch (e.t) {
-      case 'bounce':
-        sfx?.bounce(e.kind, view.pan(e.p), e.p[1] / sim.h);
-        break;
-      case 'clack':
-        sfx?.clack(view.pan(e.p));
-        break;
-      case 'cutStart': {
-        const far = Math.max(...sim.cut!.halves.map((x) => x.maxDist));
-        sfx?.cutStart(view.pan(e.p), far / (this.level.build * (sim.overclock > 0 ? 2 : 1)));
-        break;
-      }
-      case 'halfDone':
-        if (!sim.cut) sfx?.cutStop();
-        sfx?.lock(view.pan(sim.xyz(e.cells[e.cells.length - 1]!)));
-        break;
-      case 'halfBroken':
-        sfx?.broken(view.pan(e.p), e.shielded);
+  /**
+   * React to everything that happened in this frame. An event describes the past: the simulation has
+   * already moved on, so nothing here may assume that, say, the cut that just started still exists.
+   */
+  private react(): void {
+    const events = this.sim.drain();
+    const last = events.some((e) => e.t === 'won' || e.t === 'lost');
+    for (const e of events) {
+      this.view.onEvent(e);
+      if (this.phase === 'attract') continue;
+      this.coach?.onEvent(e);
+      cue(e, { view: this.view, ui: this.ui, sfx: this.audio.engine, sim: this.sim, last });
+      if (e.t === 'halfBroken') {
         this.slowmo(e.shielded ? 0.45 : 0.16, e.shielded ? 0.2 : 0.38);
-        popAt(e.p, e.shielded ? 'Shield held' : 'Broken', e.shielded ? 'good' : 'bad');
-        if (navigator.vibrate && this.input.touch) navigator.vibrate(e.shielded ? 25 : 70);
-        break;
-      case 'capture': {
-        sfx?.cutStop();
-        sfx?.capture(e.gain, e.mult);
-        const c = [0, 0, 0];
-        for (const i of e.cells) sim.xyz(i).forEach((v, k) => (c[k]! += (v + 0.5) / e.cells.length));
-        popAt(c, `+${fmt(e.points)}`, e.gain > 0.2 ? 'huge' : e.gain > 0.08 ? 'mid' : '');
-        if (e.gain > 0.25) {
-          this.slowmo(0.35, 0.16);
-          if (sim.status === 'play') ui.banner(`${Math.round(e.gain * 100)}% in one cut`);
-        }
-        break;
-      }
-      case 'isolate':
-        sfx?.isolate();
-        ui.banner(`Isolated +${fmt(e.points)}`, 'cool');
-        break;
-      case 'near':
-        sfx?.near();
-        popAt(e.p, `Close call +${fmt(e.points)}`, 'gold');
-        break;
-      case 'pickupSpawn':
-        sfx?.pickupSpawn();
-        break;
-      case 'pickupTake':
-        sfx?.pickup(e.pickup.kind);
-        popAt(e.pickup.p, PICKUP_INFO[e.pickup.kind][0], 'good');
-        break;
-      case 'split':
-        popAt(e.p, 'Split', 'bad');
-        break;
-      case 'won':
-        this.end(true);
-        break;
-      case 'lost':
-        this.end(false, e.reason);
-        break;
-      default:
+        if (this.input.touch) navigator.vibrate?.(e.shielded ? 25 : 70);
+        if (!e.shielded && this.sim.lives > 0 && this.learn('broke')) this.ui.coach('A ball hit your wall before it locked. That costs a life.', 5);
+      } else if (e.t === 'capture' && e.gain > 0.25) this.slowmo(0.35, 0.16);
+      else if (e.t === 'won') this.end(true);
+      else if (e.t === 'lost') this.end(false, e.reason);
     }
-    this.setIntensity();
+    if (events.length) this.setIntensity();
   }
 
   /** The arrangement follows the level: more city means more music, and danger brings the lead in. */
@@ -359,7 +380,7 @@ export class Game {
     sfx?.cutStop();
     if (won) {
       sfx?.won();
-      this.ui.banner(this.sim.pct >= 0.9 ? 'Total blackout' : this.sim.pct >= 0.85 ? 'Overload' : 'Sector online', 'win');
+      this.ui.banner(this.sim.pct >= this.sim.overload + 0.05 ? 'Blinding' : this.sim.pct >= this.sim.overload ? 'Overload' : 'Sector online', 'win');
       this.audio.intensity = 3;
     } else {
       sfx?.lost();
@@ -376,7 +397,7 @@ export class Game {
     const earned = sim.score + (bonus?.total ?? 0);
     const score = run.score + earned;
     const pct = sim.pct;
-    const medals = won ? MEDAL.clear | (sim.hits === 0 ? MEDAL.flawless : 0) | (pct >= 0.85 ? MEDAL.overload : 0) : 0;
+    const medals = won ? MEDAL.clear | (sim.hits === 0 ? MEDAL.flawless : 0) | (pct >= sim.overload ? MEDAL.overload : 0) : 0;
     let best = false;
     let gained = 0;
     let opened: string | null = null;
@@ -385,21 +406,11 @@ export class Game {
       const first = won && !this.save.data.levels[level.id];
       if (won) ({ best, gained } = this.save.record(level.id, { score, pct, medals }));
       if (first && next && next.levels[0]!.id === LEVELS[LEVELS.indexOf(level) + 1]?.id) opened = next.name;
-    } else if (run.kind === 'daily') {
-      const old = this.save.data.daily;
-      const was = old.day === run.seed ? old : { score: 0, level: 0 };
-      best = score > was.score;
-      this.save.data.daily = { day: run.seed, score: Math.max(score, was.score), level: Math.max(was.level, run.n) };
-      this.save.write();
-      run.score = score;
     } else {
-      const b = this.save.data.best;
-      const key = run.kind;
-      best = score > b[key];
-      b[key] = Math.max(b[key], score);
-      b[`${key}Level`] = Math.max(b[`${key}Level`], run.n);
-      this.save.write();
       run.score = score;
+      if (won) this.save.data.runs[run.kind] = { n: run.n + 1, seed: run.seed, score };
+      else best = this.save.finishRun(run.kind, { score, level: run.n, day: run.kind === 'daily' ? run.seed : today() });
+      this.save.write();
     }
     if (won) this.view.setShot('finish');
     this.ui.result(
@@ -413,7 +424,10 @@ export class Game {
         pct,
         medals,
         gained,
-        best: best && (!won || run.kind === 'level'),
+        best,
+        target: sim.cfg.target,
+        overload: sim.overload,
+        top: !won && (run.kind === 'flat' || run.kind === 'volume') ? this.save.data.top[run.kind] : [],
         endless: run.kind === 'level' ? false : run.kind,
         opened,
         n: run.n,
@@ -433,10 +447,14 @@ export class Game {
     if (this.slow.hold > 0) this.slow.hold -= dt;
     else this.slow.scale += (1 - this.slow.scale) * (1 - Math.exp(-dt * 6));
     const running = this.phase === 'play' || this.phase === 'attract' || this.phase === 'ending';
-    const scaled = this.phase === 'paused' ? 0 : dt * this.slow.scale;
+    this.input.poll(dt);
+    this.armed -= dt;
+    if (this.queued && (this.queued.left -= dt) <= 0) this.queued = null;
+    const pace = this.phase !== 'play' ? 1 : this.run.kind === 'daily' ? 1 : this.save.data.settings.speed * (this.coach?.pace ?? 1);
+    const scaled = this.phase === 'paused' ? 0 : dt * this.slow.scale * pace;
 
-    if (this.phase === 'intro' && !this.wait && this.phaseTime > 1.9) this.begin();
-    if (this.phase === 'ending' && this.phaseTime > (this.ending.won ? 1.15 : 1.5)) this.finish();
+    if (this.phase === 'intro' && !this.wait && this.phaseTime > this.card) this.begin();
+    if (this.phase === 'ending' && this.phaseTime > (this.ending.won ? 1.15 : 1)) this.finish();
 
     if (running) {
       this.acc += scaled;
@@ -444,10 +462,15 @@ export class Game {
         this.acc -= STEP;
         this.view.beforeStep();
         this.sim.step();
+        if (this.queued && !this.sim.cut && this.phase === 'play') {
+          this.cut(this.queued.aim);
+          this.queued = null;
+        }
       }
       if (this.phase === 'attract') this.demo(dt);
-      for (const e of this.sim.drain()) this.handle(e);
+      this.react();
       if (this.phase === 'play') {
+        this.teach(dt);
         const s = Math.ceil(this.sim.timeLeft);
         if (s <= 10 && s < this.lowTick) {
           this.audio.engine?.warn();
@@ -458,7 +481,19 @@ export class Game {
     }
     if (this.phase === 'play' || this.phase === 'intro' || this.phase === 'ending' || this.phase === 'paused') this.ui.updateHud(this.sim, this.run.score + this.sim.score, this.view.turned ? 1 - this.normal : this.normal, dt);
     const aim = this.aim();
-    this.view.render(scaled, this.acc / STEP, aim, this.beat(), dt);
+    this.view.render(scaled, this.acc / STEP, aim, this.beat(), dt, this.phase === 'play' ? (this.coach?.mark ?? null) : null);
+  }
+
+  private teach(dt: number): void {
+    const { coach } = this;
+    if (!coach) return;
+    coach.update(dt, this.sim, this.normal);
+    this.ui.coach(coach.text);
+    if (coach.step === 'done' || (coach.step === 'turn' && !coach.text)) {
+      this.learn('coach');
+      this.coach = null;
+      this.ui.coach('');
+    }
   }
 
   private beat(): number {

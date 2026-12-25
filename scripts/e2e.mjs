@@ -68,12 +68,9 @@ async function desktop() {
   const [ctx, page] = await open({ viewport: { width: 1280, height: 720 } });
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
   await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: 'Start' }).waitFor();
+  await inPhase(page, 'play');
   ok((await state(page)).level === '1-1', 'Enter on the title starts level 1-1');
-  await page.waitForTimeout(400);
-  await frames(page, 30);
-  await page.keyboard.press('Enter');
-  ok(await inPhase(page, 'play'), 'Enter closes the level card');
+  ok(await until(page, () => document.querySelector('.coach.on')?.textContent.includes('marker')), 'the coach asks for a first wall');
 
   await page.mouse.move(640, 380);
   await page.mouse.click(640, 380, { button: 'right' });
@@ -87,6 +84,10 @@ async function desktop() {
   ok((await state(page)).phase === 'paused' && (await page.evaluate(() => game.sim.timeLeft)) === t0, 'Escape pauses and the clock stops');
   await page.keyboard.press('Escape');
   ok(await inPhase(page, 'play'), 'Escape resumes');
+
+  await page.keyboard.press('KeyR');
+  ok((await state(page)).phase === 'intro' && (await page.locator('.card').count()) === 0, 'R tries again without showing the card');
+  await inPhase(page, 'play');
 
   await playOut(page);
   await page.getByRole('button', { name: 'Next' }).waitFor({ timeout: SLOW ? 60000 : 8000 });
@@ -159,29 +160,92 @@ async function core() {
 async function phone() {
   const [ctx, page] = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2.6 });
   await page.getByRole('button', { name: 'Play', exact: true }).tap();
-  await page.getByRole('button', { name: 'Tap to start' }).waitFor();
-  await frames(page, 40);
-  await page.getByRole('button', { name: 'Tap to start' }).tap();
   await inPhase(page, 'play');
   ok(await page.getByRole('button', { name: 'Turn the wall' }).isVisible(), 'touch controls appear on a phone');
   const n = (await state(page)).normal;
   await page.getByRole('button', { name: 'Turn the wall' }).tap();
   ok((await state(page)).normal !== n, 'the Turn button works');
+  await page.getByRole('button', { name: 'Turn the wall' }).tap();
   const cdp = await ctx.newCDPSession(page);
-  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-  await touch('touchStart', 200, 560);
-  await touch('touchMove', 210, 540);
-  await until(page, () => game.cell);
-  ok((await state(page)).cuts === 0, 'touching only aims');
+  const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  await touch('touchStart', [200, 560]);
+  await page.waitForTimeout(350);
+  await touch('touchMove', [210, 540]);
+  await frames(page, 6);
+  ok((await state(page)).cuts === 0, 'holding a finger down only aims');
+  const box = await page.getByRole('button', { name: 'Turn the wall' }).boundingBox();
+  const turn = [box.x + box.width / 2, box.y + box.height / 2];
+  const before = (await state(page)).normal;
+  await touch('touchStart', [210, 540], turn);
+  // Naming only the first finger lifts the second: touchEnd would lift both.
+  await touch('touchMove', [210, 540]);
+  await frames(page, 3);
+  ok((await state(page)).normal !== before && (await state(page)).cuts === 0, 'a second finger on Turn works while aiming');
   const aim = await page.evaluate(() => game.cell && view.project([game.cell[0] + 0.5, game.cell[1] + 0.5, 0]));
   ok(aim && aim[1] < 500, 'the aim point floats above the finger');
   await touch('touchEnd');
   ok(await until(page, () => game.sim.cuts === 1), 'letting go builds the wall');
+  await until(page, () => !game.sim.cut && game.phase === 'play');
+  // A tap builds where the finger is, not above it.
+  const spot = await page.evaluate(() => {
+    const { sim } = game;
+    for (let x = 3; x < sim.w - 3; x++) for (let y = 3; y < sim.h - 3; y++) if (!sim.cells[sim.idx(x, y, 0)]) return { cell: [x, y], at: view.project([x + 0.5, y + 0.5, 0]) };
+    return null;
+  });
+  await page.evaluate(() => { window.__cut = null; const f = game.sim.startCut.bind(game.sim); game.sim.startCut = (n, x, y, z) => (window.__cut ??= [x, y], f(n, x, y, z)); });
+  await touch('touchStart', spot.at);
+  await touch('touchEnd');
+  await until(page, () => window.__cut);
+  const built = await page.evaluate(() => window.__cut);
+  ok(built && Math.abs(built[0] - spot.cell[0]) <= 1 && Math.abs(built[1] - spot.cell[1]) <= 1, 'a tap builds right under the finger');
+  await ctx.close();
+}
+
+/** An endless run is kept between visits. */
+async function runs() {
+  const [ctx, page] = await open({ viewport: { width: 1000, height: 640 } });
+  await page.getByRole('button', { name: /^Endless(?! core)/ }).click();
+  await inPhase(page, 'play');
+  await playOut(page);
+  ok((await state(page)).status === 'won', 'the first endless level can be won with the mouse');
+  await page.reload();
+  await page.getByRole('button', { name: /Continue at level 2/ }).click();
+  await inPhase(page, 'play');
+  ok((await page.evaluate(() => game.level.name)) === 'Level 2', 'a run continues after the page was closed');
+  await ctx.close();
+}
+
+/** A standard gamepad, simulated: menu, stick, build, turn, pause. */
+async function pad() {
+  const [ctx, page] = await open({ viewport: { width: 1000, height: 640 } });
+  await page.evaluate(() => {
+    window.__pad = { connected: true, mapping: 'standard', index: 0, id: 'test', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    navigator.getGamepads = () => [window.__pad];
+  });
+  const press = async (i) => {
+    await page.evaluate((i) => (window.__pad.buttons[i] = { pressed: true, value: 1 }), i);
+    await frames(page, 4);
+    await page.evaluate((i) => (window.__pad.buttons[i] = { pressed: false, value: 0 }), i);
+    await frames(page, 4);
+  };
+  await frames(page, 5);
+  await press(0);
+  ok(await inPhase(page, 'play'), 'gamepad: A starts the game');
+  await press(1);
+  ok((await state(page)).normal === 1, 'gamepad: B turns the wall');
+  await page.evaluate(() => (window.__pad.axes[0] = 0.9));
+  await frames(page, 12);
+  await page.evaluate(() => (window.__pad.axes[0] = 0));
+  ok(await page.evaluate(() => !!game.cell), 'gamepad: the stick moves the aim');
+  await press(0);
+  ok(await until(page, () => game.sim.cuts === 1), 'gamepad: A builds');
+  await press(9);
+  ok(await inPhase(page, 'paused'), 'gamepad: Start pauses');
   await ctx.close();
 }
 
 const results = [];
-const suites = [desktop, core, phone];
+const suites = [desktop, core, phone, runs, pad];
 if (SLOW) for (const s of suites) results.push(...(await Promise.allSettled([s()])));
 else results.push(...(await Promise.allSettled(suites.map((s) => s()))));
 for (const r of results) if (r.status === 'rejected') problems.push(String(r.reason).slice(0, 600));

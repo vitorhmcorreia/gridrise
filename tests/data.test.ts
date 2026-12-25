@@ -49,7 +49,7 @@ describe('daily run', () => {
 
 describe('save', () => {
   it('survives anything that can be in storage', () => {
-    for (const raw of [null, '', '{', 'null', '[]', '42', '{"v":2}', '{"v":1,"best":{"flat":"9"},"daily":[],"settings":{"flash":"no"}}', '{"v":1,"levels":null,"settings":null,"best":null,"hints":7}', '{"v":1,"levels":{"1-1":{"score":"x"}},"settings":{"quality":"warp","music":9}}'])
+    for (const raw of [null, '', '{', 'null', '[]', '42', '{"v":2}', '{"v":1,"top":{"flat":[{"score":"9"}]},"runs":{"flat":{"n":0}},"auto":{"mp":"x"},"daily":[],"settings":{"flash":"no"}}', '{"v":1,"levels":null,"settings":null,"best":null,"hints":7}', '{"v":1,"levels":{"1-1":{"score":"x"}},"settings":{"quality":"warp","music":9}}'])
       expect(parse(raw), String(raw)).toEqual(fresh());
   });
   it('keeps valid progress and drops levels that no longer exist', () => {
@@ -81,7 +81,7 @@ describe('automatic quality', () => {
   const run = (g: Governor, cost: (mp: number, samples: number) => number, seconds: number) => {
     for (let t = 0; t < seconds; ) {
       const ms = Math.max(16.7, Math.ceil(cost(g.mp, g.samples) / 16.7) * 16.7);
-      g.sample(ms);
+      g.sample(ms, true);
       t += ms / 1000;
     }
   };
@@ -91,12 +91,17 @@ describe('automatic quality', () => {
     expect(g.mp).toBeGreaterThan(3);
     expect(g.samples).toBe(4);
   });
+  it('never climbs during play', () => {
+    const g = new Governor();
+    for (let i = 0; i < 90 * 60; i++) g.sample(16.7, false);
+    expect(g.mp).toBe(1.1);
+  });
   it('drops until a slow machine keeps up, then stays put', () => {
     const g = new Governor();
     const cost = (mp: number, s: number) => mp * (14 + s * 2);
     run(g, cost, 60);
     let changes = 0;
-    for (let i = 0; i < 75 * 40; i++) if (g.sample(Math.ceil(cost(g.mp, g.samples) / 16.7) * 16.7)) changes++;
+    for (let i = 0; i < 75 * 40; i++) if (g.sample(Math.ceil(cost(g.mp, g.samples) / 16.7) * 16.7, true)) changes++;
     expect(cost(g.mp, g.samples)).toBeLessThan(16.7 * 1.6);
     expect(changes).toBeLessThan(6);
   });

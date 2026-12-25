@@ -128,6 +128,7 @@ export class Actors {
       }
       const mat = new ShaderMaterial({
         transparent: true,
+        depthTest: this.sim.flat,
         uniforms: { uTime: G.uTime, uCol: { value: BALL_COLORS[b.kind].clone() }, uDark: { value: 0 }, uFlash: { value: 0 }, uIce: { value: 0 } },
         vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
         fragmentShader: /* glsl */ `uniform vec3 uCol; uniform float uDark, uFlash, uIce, uTime; varying vec3 vN, vV;
@@ -135,7 +136,11 @@ export class Actors {
             vec3 hot = c*(1.1 + 1.6*pow(1.-f, 1.6)) + vec3(1.)*pow(f, 4.)*.8 + c*uFlash*3.; float a = mix(1., .16 + .5*pow(1.-f, 2.), uDark); gl_FragColor = vec4(mix(hot, c*.7, uDark), a); }`,
       });
       const root = new Group();
-      for (const g of shapes(b.kind)) root.add(new Mesh(g, mat));
+      for (const g of shapes(b.kind)) {
+        const m = new Mesh(g, mat);
+        if (!this.sim.flat) m.renderOrder = 14;
+        root.add(m);
+      }
       root.scale.setScalar(b.r);
       this.group.add(root);
       const pos = new Vector3(b.p[0], b.p[1], this.z(b));

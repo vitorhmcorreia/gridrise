@@ -12,16 +12,21 @@ import {
   RGBAFormat,
   ShaderMaterial,
   UnsignedByteType,
+  Vector3,
+  Vector4,
   type IUniform,
 } from 'three';
 import type { Sim } from '../sim/sim';
 import { Cell, type CutHalf, type SimEvent } from '../sim/types';
 import { Rng } from '../core/rng';
+import { Shape, type Lines, type Sprites } from './batch';
 import { Field } from './field';
 import { G, NOISE } from './shared';
 import { DANGER, HALF_COLORS, type Theme } from './themes';
 
-const MAX_LOTS = 700;
+/** Firewalls keep one colour in every sector, apart from anything a player builds. */
+const GATE = new Color('#ff7a1a');
+const MAX_LOTS = 800;
 const MAX_BEAMS = 200;
 
 interface Lot {
@@ -76,6 +81,10 @@ export class Board {
   private rng = new Rng(99);
   private theme: Theme;
   private disposables: { dispose(): void }[] = [];
+  /** Brightness of up to four firewalls: 1 is lit, and it flickers just before it lights. */
+  private gates = new Vector4();
+  /** Up to three gravity wells: position, and how strongly each still pulls. */
+  private wells = [new Vector3(), new Vector3(), new Vector3()];
   private uRise: IUniform<number> = { value: 0 };
   private uLift: IUniform<number> = { value: 0 };
 
@@ -85,6 +94,10 @@ export class Board {
     this.field = new Field(w, h);
     this.cellData = new Uint8Array(w * h * 4);
     this.cellTex = new DataTexture(this.cellData, w, h, RGBAFormat, UnsignedByteType);
+    for (const [x, y, rw, rh] of sim.cfg.slick ?? []) for (let j = y; j < y + rh; j++) for (let i = x; i < x + rw; i++) this.cellData[(j * w + i) * 4 + 1] = 255;
+    sim.cfg.gates?.forEach(({ r: [x, y, rw, rh] }, k) => {
+      for (let j = y; j < y + rh; j++) for (let i = x; i < x + rw; i++) this.cellData[(j * w + i) * 4 + 2] = (k + 1) * 50;
+    });
     this.cellTex.minFilter = this.cellTex.magFilter = NearestFilter;
 
     const uniforms = {
@@ -100,6 +113,8 @@ export class Board {
       uFog: { value: theme.fog },
       uWin: { value: theme.windows },
       uRise: this.uRise,
+      uGates: { value: this.gates },
+      uWells: { value: this.wells },
       uLift: this.uLift,
     };
 
@@ -112,16 +127,23 @@ export class Board {
           uniform sampler2D uField; uniform vec2 uSize; varying vec2 vP; varying float vZ;
           void main(){ vP = position.xy + uSize*.5; vec4 f = texture2D(uField, vP/uSize); vZ = f.a; vec3 p = vec3(vP, f.a*.55 - .02); gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
         fragmentShader: /* glsl */ `${NOISE}
-          uniform sampler2D uField, uCells; uniform vec2 uSize; uniform vec3 uGrid, uFloor, uRim; uniform float uTime, uBeat, uRise; varying vec2 vP; varying float vZ;
+          uniform sampler2D uField, uCells; uniform vec2 uSize; uniform vec3 uGrid, uFloor, uRim; uniform float uTime, uBeat, uRise; uniform vec4 uGates; uniform vec3 uWells[3]; varying vec2 vP; varying float vZ;
           void main(){ vec2 uv = vP/uSize; vec4 f = texture2D(uField, uv); vec4 cell = texture2D(uCells, uv);
             vec2 e = vec2(.5)/uSize; vec2 g = vec2(texture2D(uField, uv+vec2(e.x,0.)).a - texture2D(uField, uv-vec2(e.x,0.)).a, texture2D(uField, uv+vec2(0.,e.y)).a - texture2D(uField, uv-vec2(0.,e.y)).a);
-            vec2 p = vP + g*.5; float open = 1. - step(.3, cell.r);
+            vec2 p = vP + g*.5; float hole = 0., swirl = 0.;
+            // A well drags the grid lines towards it, so its reach can be seen on the floor.
+            for(int i=0;i<3;i++){ if(uWells[i].z <= .001) continue; vec2 d = vP-uWells[i].xy; float r = length(d); p += d/max(r,.3)*uWells[i].z*1.7*exp(-r*.42); hole = max(hole, uWells[i].z*(1.-smoothstep(.75,1.15,r)));
+              float an = atan(d.y,d.x); swirl += uWells[i].z*exp(-r*.34)*smoothstep(.8,1.4,r)*pow(.5+.5*sin(an*3. + r*2.2 + uTime*4.5), 3.); swirl += uWells[i].z*exp(-abs(r-1.15)*9.)*2.2; }
+            float open = 1. - step(.3, cell.r);
             float line = max(gridLine(p.x, .055), gridLine(p.y, .055)); float major = max(gridLine(p.x/4., .02), gridLine(p.y/4., .02));
             float energy = clamp(abs(vZ)*1.5 + length(g)*2.6, 0., 1.6);
             vec3 col = uFloor*(1.+.35*vnoise(p*.35+uTime*.05));
             col += uGrid*(line*(.2+.1*uBeat) + major*.24);
             col += mix(uGrid, uRim, clamp(energy,0.,1.))*energy*(line*1.6+.08);
             col += f.rgb*(.16 + line*1.25);
+            float wet = cell.g; if(wet > .5){ float s = vnoise(vec2(vP.x*1.6, vP.y*.35 - uTime*3.2))*vnoise(vec2(vP.x*4.1+9., vP.y*.6 - uTime*5.5)); col += uGrid*(.12 + s*s*2.) + vec3(.35,.8,1.)*smoothstep(.34,.6,s)*.26; }
+            int gate = int(cell.b*255./50. + .5); if(gate > 0){ float k = gate == 1 ? uGates.x : gate == 2 ? uGates.y : gate == 3 ? uGates.z : uGates.w; float s = step(.5, fract((vP.x+vP.y)*.7 - uTime*.9*step(.9,k))); col += vec3(1.,.42,.08)*(k*(.34+.5*s+.15*uBeat) + .05 + .06*s); }
+            col = col*(1.-hole) + uRim*swirl*.75;
             // Soft inner glow along the outer edge, so the arena reads as one lit object.
             vec2 q = min(vP, uSize-vP); float edge = exp(-max(min(q.x,q.y),0.)*1.1); col += uRim*edge*.12;
             float sweep = exp(-abs((vP.x+vP.y) - uRise*(uSize.x+uSize.y+12.) + 6.)*.7); col *= smoothstep(-1.,1., uRise*(uSize.x+uSize.y+12.) - (vP.x+vP.y)); col += uRim*sweep*(line*2.+.3)*step(uRise,.999);
@@ -412,6 +434,42 @@ export class Board {
     geo.instanceCount = list.length;
     for (const a of Object.values(attr)) a.needsUpdate = true;
     this.field.update(dt);
+  }
+
+  /** Firewalls and wells, which change while the level runs. */
+  zones(rise: number, lines: Lines, sprites: Sprites): void {
+    const { sim } = this;
+    const now = G.uTime.value;
+    const show = Math.max(0, Math.min(1, rise * 2 - 1));
+    sim.cfg.gates?.forEach((g, k) => {
+      const lit = !!sim.lit[k];
+      const t = (sim.elapsed + (g.shift ?? 0)) % (g.on + g.off);
+      const soon = !lit && g.on + g.off - t < 0.8;
+      const goal = lit ? 1 : soon ? (Math.sin(now * 40) > 0 ? 0.5 : 0.1) : 0;
+      const v = this.gates.getComponent(k);
+      this.gates.setComponent(k, v + (goal - v) * 0.35);
+      const [x, y, w, h] = g.r;
+      const z = 0.3;
+      const c = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => [a!, b!, z]);
+      const power = (lit ? 1.5 : 0.35) * show;
+      // What is left of the current phase, shown by how far the outline reaches.
+      const left = lit ? 1 - t / g.on : 1;
+      for (let i = 0; i < 4; i++) {
+        const a = c[i]!;
+        const b = c[(i + 1) % 4]!;
+        const long = i % 2 === (w > h ? 0 : 1);
+        const mid = a.map((q, j) => q + (b[j]! - q) * (long ? left : 1));
+        lines.add(a, mid, GATE, power, lit ? 3 : 1.4, lit ? 0 : 0.8);
+      }
+    });
+    sim.cfg.wells?.forEach((p, k) => {
+      const w = this.wells[k]!;
+      w.set(p[0], p[1], w.z + ((sim.pulling[k] ? show : 0) - w.z) * 0.08);
+      if (w.z < 0.02) return;
+      const f = (now * 0.5) % 1;
+      sprites.add(p[0], p[1], 0.3, 3.4 * (1 - f) + 1.1, this.theme.rim, 1.3 * Math.sin(f * Math.PI) * w.z, Shape.Ring);
+      this.field.glow(p[0], p[1], this.theme.rim, 1.1 * w.z, 4.5);
+    });
   }
 
   /** Leading edge of a growing beam. */

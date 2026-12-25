@@ -1,5 +1,5 @@
 import { Color, SRGBColorSpace } from 'three';
-import { MEDAL, medalCount, type Save, type Settings } from '../game/save';
+import { MEDAL, medalCount, type RunRecord, type Save, type Settings } from '../game/save';
 import { BALL_COLORS, PICKUP_COLORS, THEMES } from '../render/themes';
 import { SECTORS, type LevelDef, today } from '../sim/levels';
 import type { Sim } from '../sim/sim';
@@ -41,6 +41,10 @@ export interface ResultInfo {
   n: number;
   day: number;
   hasNext: boolean;
+  target: number;
+  overload: number;
+  /** Best runs of this mode, when a run has just ended. */
+  top: RunRecord[];
 }
 
 const css = (c: Color) => `#${c.getHexString(SRGBColorSpace)}`;
@@ -123,7 +127,10 @@ export class Ui {
 
   /** Arrow keys move through menus by screen position, so every layout works without a mouse. */
   private keys(e: KeyboardEvent): void {
-    if (!this.current || !e.code.startsWith('Arrow')) return;
+    if (!this.current) return;
+    // A key held down from the game must not press buttons by itself.
+    if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) return e.preventDefault();
+    if (!e.code.startsWith('Arrow')) return;
     const at = document.activeElement as HTMLElement | null;
     if (at instanceof HTMLInputElement && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return;
     const all = [...this.screen.querySelectorAll<HTMLElement>('button:not([disabled]), input')];
@@ -158,7 +165,12 @@ export class Ui {
 
   title(): void {
     this.setHud(false);
-    const { levels, best, daily } = this.save.data;
+    const { levels, top, daily, runs } = this.save.data;
+    const note = (kind: 'flat' | 'volume' | 'daily', best: number, or: string) => {
+      const r = runs[kind];
+      if (r && (kind !== 'daily' || r.seed === today())) return `Continue at level ${r.n}`;
+      return best ? `Best ${fmt(best)}` : or;
+    };
     const started = Object.keys(levels).length > 0;
     const medals = Object.values(levels).reduce((a, l) => a + medalCount(l.medals), 0);
     this.show(
@@ -174,9 +186,9 @@ export class Ui {
           { class: 'menu' },
           this.btn(started ? 'Continue' : 'Play', () => this.act.play(this.save.next()), 'big', { 'data-first': true }),
           this.btn('Sectors', () => this.select()),
-          this.btn('Daily run', () => this.act.endless('daily'), '', { 'data-note': daily.day === today() ? `Today ${fmt(daily.score)}` : 'New every day' }),
-          this.btn('Endless', () => this.act.endless('flat'), '', { 'data-note': best.flat ? `Best ${fmt(best.flat)}` : 'The 1992 rules' }),
-          this.btn('Endless core', () => this.act.endless('volume'), '', { 'data-note': best.volume ? `Best ${fmt(best.volume)}` : 'In three dimensions' }),
+          this.btn('Daily run', () => this.act.endless('daily'), '', { 'data-note': note('daily', daily.day === today() ? daily.score : 0, 'New every day') }),
+          this.btn('Endless', () => this.act.endless('flat'), '', { 'data-note': note('flat', top.flat[0]?.score ?? 0, 'The 1992 rules') }),
+          this.btn('Endless core', () => this.act.endless('volume'), '', { 'data-note': note('volume', top.volume[0]?.score ?? 0, 'In three dimensions') }),
           this.btn('How to play', () => this.how(() => this.title())),
           this.btn('Settings', () => this.settings(() => this.title())),
         ),
@@ -203,7 +215,7 @@ export class Ui {
           return h(
             'section',
             { class: `sector ${open ? '' : 'locked'}`, style: `--hot:${css(t.sunHot)};--cool:${css(t.sunCool)};--rim:${css(t.rim)};--mid:${css(t.skyMid)};--top:${css(t.skyTop)}` },
-            h('div', { class: `art art-${s.theme}` }, h('i')),
+            h('img', { class: 'art', src: `./sector-${s.theme}.jpg`, alt: '', loading: 'lazy' }),
             h('h3', {}, s.name),
             h('p', {}, s.blurb),
             h(
@@ -217,6 +229,7 @@ export class Ui {
                   { class: `level ${l.d > 1 ? 'core' : ''} ${r ? 'done' : ''}`, disabled: !ok, 'data-first': l.id === next, 'aria-label': `${l.name}${ok ? '' : ', locked'}`, onclick: () => (this.act.sound('ok'), this.act.play(l.id)) },
                   h('b', {}, l.d > 1 ? 'Core' : l.id.split('-')[1]!),
                   h('span', { class: 'lname' }, l.d > 1 ? l.name.replace('Core Breach: ', '') : l.name),
+                  r ? h('small', { class: 'num' }, fmt(r.score)) : '',
                   this.pips(r?.medals ?? 0),
                 );
               }),
@@ -247,22 +260,29 @@ export class Ui {
           'section',
           {},
           h('h3', {}, 'The idea'),
-          h('p', {}, 'Build walls to fence the balls in. Ground with no ball on it turns into city. Raise 75% before the clock or your lives run out.'),
+          h('p', {}, 'Build walls to fence the balls in. Ground with no ball on it turns into city. Raise enough of it, usually 75%, before the clock or your lives run out.'),
           h('p', {}, 'A wall is two halves. If a ball touches a half before it locks, that half breaks and you lose a life. The other half can still make it.'),
-          h('p', {}, 'Each capture without a break raises your multiplier, up to ×5. The level ends the moment you pass 75%, so save your biggest cut for last.'),
+          h('p', {}, 'A capture of 6% or more raises your multiplier, up to ×5, and big ones raise it faster. A broken wall resets it. The level ends when you reach the goal, so save your biggest cut for last.'),
           h('h3', {}, 'Controls'),
           h(
             'ul',
             { class: 'keys' },
             ...(t
-              ? [key('Drag', 'aim; let go to build'), key('Second finger', 'turn the wall'), key('Off the board', 'let go there to cancel')]
-              : [key('Click', 'build a wall'), key('Right-click', 'or Space: turn the wall'), key('Scroll', 'or A and D: look around a core'), key('Arrows', 'and Enter: play without a mouse'), key('Esc', 'pause'), key('R', 'restart the level'), key('M', 'mute')]),
+              ? [key('Tap', 'build right there'), key('Drag', 'aim, then let go to build'), key('Second finger', 'turn the wall'), key('Off the board', 'let go there to cancel')]
+              : [key('Click', 'build a wall'), key('Right-click', 'or Space: turn the wall'), key('Scroll', 'or A and D: look around a core'), key('Arrows', 'and Enter: play without a mouse'), key('Esc', 'pause'), key('R', 'try again'), key('M', 'mute'), key('Gamepad', 'stick, A to build, B to turn')]),
           ),
           h('h3', {}, 'Medals'),
-          h('ul', { class: 'keys' }, key('Clear', 'finish the level'), key('Flawless', 'no broken walls'), key('Overload', 'finish with 85% or more')),
+          h('ul', { class: 'keys' }, key('Clear', 'finish the level'), key('Flawless', 'no broken walls'), key('Overload', 'finish well above the goal')),
         ),
         h('section', {}, h('h3', {}, 'Balls'), h('ul', { class: 'info' }, ...(Object.keys(BALL_INFO) as BallKind[]).map((k) => row(ballIcon(k), BALL_INFO[k])))),
-        h('section', {}, h('h3', {}, 'Pickups'), h('ul', { class: 'info' }, ...(Object.keys(PICKUP_INFO) as PickupKind[]).map((k) => row(pickupIcon(k), PICKUP_INFO[k])))),
+        h(
+          'section',
+          {},
+          h('h3', {}, 'Pickups'),
+          h('ul', { class: 'info' }, ...(Object.keys(PICKUP_INFO) as PickupKind[]).map((k) => row(pickupIcon(k), PICKUP_INFO[k]))),
+          h('h3', {}, 'The board'),
+          h('ul', { class: 'info' }, ...['slick', 'gate', 'well'].map((k) => h('li', {}, h('i', { class: `tile t-${k}` }), h('div', {}, ...((([name, text]) => [h('b', {}, name), h('span', {}, text)])(HINTS[k]!(t))))))),
+        ),
       ),
     );
   }
@@ -280,6 +300,11 @@ export class Ui {
     for (const k of ['auto', 'low', 'medium', 'high', 'ultra'] as const)
       q.append(
         h('button', { role: 'radio', 'aria-checked': String(s.quality === k), onclick: (e: MouseEvent) => (set({ quality: k }), q.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === e.currentTarget))), this.act.sound('ok')) }, k),
+      );
+    const pace = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Game speed' });
+    for (const [v, name] of [[0.7, 'Slow'], [0.85, 'Relaxed'], [1, 'Normal']] as const)
+      pace.append(
+        h('button', { role: 'radio', 'aria-checked': String(s.speed === v), onclick: (e: MouseEvent) => (set({ speed: v }), pace.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === e.currentTarget))), this.act.sound('ok')) }, name),
       );
     let armed = false;
     const wipe = this.btn('Erase progress', () => {
@@ -302,6 +327,7 @@ export class Ui {
         slider('Effects', 'sfx'),
         slider('Screen shake', 'shake'),
         h('div', { class: 'row' }, h('span', {}, 'Graphics', h('small', {}, 'Auto aims for 60 frames per second')), q),
+        h('div', { class: 'row' }, h('span', {}, 'Game speed', h('small', {}, 'The daily run always plays at normal speed')), pace),
         toggle('Flashes', 'Bright full-screen flashes on hits and captures', 'flash'),
         toggle('Scanlines', 'A light CRT texture', 'scan'),
         toggle('Open all levels', 'Play any level in any order', 'openAll'),
@@ -329,7 +355,8 @@ export class Ui {
     );
   }
 
-  pause(): void {
+  pause(run = false): void {
+    this.setHud(false);
     this.show(
       'pause',
       () => this.act.resume(),
@@ -341,11 +368,12 @@ export class Ui {
           'nav',
           { class: 'menu' },
           this.btn('Resume', () => this.act.resume(), 'big', { 'data-first': true }),
-          this.btn('Restart level', () => this.act.restart()),
-          this.btn('How to play', () => this.how(() => this.pause())),
-          this.btn('Settings', () => this.settings(() => this.pause())),
-          this.btn('Quit to title', () => this.act.quit()),
+          this.btn(run ? 'New run' : 'Try again', () => this.act.restart()),
+          this.btn('How to play', () => this.how(() => this.pause(run))),
+          this.btn('Settings', () => this.settings(() => this.pause(run))),
+          this.btn(run ? 'Save and quit' : 'Quit to title', () => this.act.quit()),
         ),
+        run && h('p', { class: 'note' }, 'A saved run continues from the start of this level. A new run keeps the points you have made so far.'),
       ),
     );
   }
@@ -353,11 +381,11 @@ export class Ui {
   result(r: ResultInfo, tick: (i: number) => void, medal: (i: number) => void): void {
     this.setHud(false);
     const rows: [string, number][] = r.bonus
-      ? ([['Captures', r.base], [`Area ${(r.pct * 100).toFixed(1)}%`, r.bonus.efficiency], ['Time left', r.bonus.time], ['Lives left', r.bonus.lives]] as [string, number][])
+      ? ([['Captures', r.base], [r.bonus.efficiency ? `Area ${(r.pct * 100).toFixed(1)}%` : `Area ${(r.pct * 100).toFixed(1)}%, bonus from ${Math.round(r.target * 100) + 5}%`, r.bonus.efficiency], ['Quick finish', r.bonus.time], ['Lives left', r.bonus.lives]] as [string, number][])
       : [];
     const total = h('b', { class: 'num total' }, fmt(r.won && r.bonus ? r.score - r.base - r.bonus.total : r.score));
     const list = h('dl', { class: 'tally' }, ...rows.map(([k]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, '0'))));
-    const names = [['Clear', 'level finished'], ['Flawless', 'no broken walls'], ['Overload', '85% or more']];
+    const names = [['Clear', 'level finished'], ['Flawless', 'no broken walls'], ['Overload', `${Math.round(r.overload * 100)}% or more`]];
     const medals = h('div', { class: 'medals' }, ...names.map(([n, d]) => h('div', { class: 'medal' }, h('i'), h('b', {}, n), h('small', {}, d))));
     const all = this.save.data.levels;
     const finale = r.won && !r.endless && !r.hasNext;
@@ -370,11 +398,17 @@ export class Ui {
         { class: `panel ${r.won ? 'won' : 'lost'}` },
         h('small', {}, r.level.name),
         h('h2', {}, title),
-        !r.won && h('p', {}, `You raised ${(r.pct * 100).toFixed(0)}% of 75%.`),
+        !r.won && h('p', {}, `You raised ${(r.pct * 100).toFixed(0)}% of ${Math.round(r.target * 100)}%.`),
         finale && h('p', {}, `Every sector is lit. You hold ${Object.values(all).reduce((a, l) => a + medalCount(l.medals), 0)} of 72 medals and ${fmt(Object.values(all).reduce((a, l) => a + l.score, 0))} points across the campaign.`),
         r.opened && h('p', { class: 'opened' }, `${r.opened} is open`),
         rows.length > 0 && list,
         h('div', { class: 'sum' }, h('span', {}, 'Score'), total, r.best && r.score > 0 ? h('em', {}, 'New best') : ''),
+        r.top.length > 1 &&
+          h(
+            'ol',
+            { class: 'top' },
+            ...r.top.map((t) => h('li', { class: t.score === r.score && t.level === r.n ? 'me' : '' }, h('b', { class: 'num' }, fmt(t.score)), h('span', {}, `level ${t.level}`), h('small', {}, String(t.day).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3')))),
+          ),
         r.won && !r.endless && medals,
         h(
           'nav',
@@ -444,6 +478,11 @@ export class Ui {
 
   private buildHud(): HTMLElement {
     const e = this.el;
+    // Buttons on the board act on touch-down: a second finger never produces a click.
+    const press = (fn: () => void) => ({
+      onpointerdown: (ev: PointerEvent) => (ev.preventDefault(), fn()),
+      onclick: (ev: MouseEvent) => ev.detail === 0 && fn(),
+    });
     e.name = h('small', { class: 'lvl' });
     e.score = h('b', { class: 'num score' }, '0');
     e.mult = h('span', { class: 'mult' }, '×1');
@@ -452,19 +491,25 @@ export class Ui {
     e.fill = h('i', { class: 'fill' });
     e.pct = h('b', { class: 'num' }, '0%');
     e.fx = h('div', { class: 'fx' });
-    e.turn = h('button', { class: 'pad turn', 'aria-label': 'Turn the wall', onclick: () => this.act.rotate() }, h('i'), h('span', {}, 'Turn'));
-    e.orbit = h('div', { class: 'orbit' }, h('button', { class: 'pad', 'aria-label': 'Look left', onclick: () => this.act.yaw(-0.6) }, '‹'), h('button', { class: 'pad', 'aria-label': 'Look right', onclick: () => this.act.yaw(0.6) }, '›'));
+    e.turn = h('button', { class: 'pad turn', 'aria-label': 'Turn the wall', ...press(() => this.act.rotate()) }, h('i'), h('span', {}, 'Turn'));
+    e.orbit = h('div', { class: 'orbit' }, h('button', { class: 'pad', 'aria-label': 'Look left', ...press(() => this.act.yaw(-0.6)) }, '‹'), h('button', { class: 'pad', 'aria-label': 'Look right', ...press(() => this.act.yaw(0.6)) }, '›'));
     e.banner = h('div', { class: 'banner', 'aria-hidden': 'true' });
+    e.coach = h('div', { class: 'coach', role: 'status' });
+    e.goal = h('span', { class: 'goal' });
+    e.m1 = h('span', { class: 'mark' });
+    e.m2 = h('span', { class: 'mark' });
+    e.goalText = h('span', {});
     return h(
       'div',
       { class: 'hud' },
       h('div', { class: 'tl' }, e.name, h('div', { class: 'pts' }, e.score, e.mult)),
       h('div', { class: 'tr' }, h('div', { class: 'tm' }, e.time, h('button', { class: 'pbtn', 'aria-label': 'Pause', onclick: () => this.act.pause() }, h('i'), h('i'))), e.lives),
-      h('div', { class: 'bc' }, h('div', { class: 'meter' }, e.fill, h('span', { class: 'goal', style: 'left:75%' }), h('span', { class: 'mark', style: 'left:80%' }), h('span', { class: 'mark', style: 'left:90%' })), h('div', { class: 'read' }, h('span', {}, 'City raised'), e.pct, h('span', {}, 'Goal 75%'))),
+      h('div', { class: 'bc' }, h('div', { class: 'meter' }, e.fill, e.goal, e.m1, e.m2), h('div', { class: 'read' }, h('span', {}, 'City raised'), e.pct, e.goalText)),
       e.fx,
       e.turn,
       e.orbit,
       e.banner,
+      e.coach,
     );
   }
 
@@ -478,6 +523,13 @@ export class Ui {
     this.shown = { score, pct: 0 };
     this.last = {};
     this.el.name!.textContent = level.name;
+    const goal = Math.round(sim.cfg.target * 100);
+    this.el.goal!.style.left = `${goal}%`;
+    this.el.m1!.style.left = `${goal + 5}%`;
+    this.el.m2!.style.left = `${Math.round(sim.overload * 100)}%`;
+    this.el.goalText!.textContent = `Goal ${goal}%`;
+    this.el.fill!.style.setProperty('--goal', `${goal}%`);
+    this.coach('');
     this.hud.classList.toggle('is-core', !sim.flat);
     this.el.banner!.className = 'banner';
   }
@@ -541,9 +593,30 @@ export class Ui {
     this.live.textContent = text;
   }
 
-  fatal(title: string, text: string): void {
-    this.hud.remove();
-    this.show('pause', null, h('div', { class: 'panel' }, h('h2', {}, title), h('p', {}, text)));
+  private coachTimer = 0;
+  /** A line of advice below the top bar. It stays for `seconds`, or until it is replaced. */
+  coach(text: string, seconds = 0): void {
+    const c = this.el.coach!;
+    if (c.textContent === text) return;
+    clearTimeout(this.coachTimer);
+    c.textContent = text;
+    c.classList.toggle('on', !!text);
+    if (seconds) this.coachTimer = window.setTimeout(() => this.coach(''), seconds * 1000);
+  }
+
+  /** Pixels at the top and bottom of the window that the HUD needs, or null while it is hidden. */
+  safe(): { top: number; bottom: number } | null {
+    if (!this.hud.classList.contains('on')) return null;
+    const box = (sel: string) => this.hud.querySelector(sel)!.getBoundingClientRect();
+    const tight = window.innerHeight < 560 || window.innerWidth < 700;
+    const top = Math.max(box('.tl').bottom, box('.tr').bottom) + 6;
+    return { top: tight ? top : Math.max(top, window.innerHeight * 0.12), bottom: window.innerHeight - box('.bc').top + 8 };
+  }
+
+  /** The graphics card was taken away for a moment, as phones do. */
+  waiting(on: boolean): void {
+    this.root.classList.toggle('waiting', on);
+    this.live.textContent = on ? 'Waiting for the graphics card' : '';
   }
 }
 

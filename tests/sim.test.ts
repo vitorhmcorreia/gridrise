@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { LEVELS } from '../src/sim/levels';
+import { Rng } from '../src/core/rng';
 import { Sim, STEP } from '../src/sim/sim';
-import { Cell, type LevelConfig } from '../src/sim/types';
+import { type Axis, Cell, type LevelConfig } from '../src/sim/types';
 
 const base: LevelConfig = { w: 32, h: 20, d: 1, balls: ['ion'], speed: 6, build: 17, time: 60, lives: 3, target: 0.75, seed: 5 };
 const make = (o: Partial<LevelConfig> = {}) => new Sim({ ...base, ...o });
@@ -75,14 +77,27 @@ describe('walls and capture', () => {
     expect(s.startCut(1, 28, 10, 0)).toBe('ball');
   });
 
-  it('wins at the target and pays the efficiency bonus only above 80%', () => {
-    const s = make();
-    park(s, 0, [30, 10, 0.5]);
-    s.startCut(0, 27, 10, 0);
-    run(s, 2);
-    expect(s.status).toBe('won');
-    expect(s.pct).toBeCloseTo(28 / 32);
-    expect(s.bonus().efficiency).toBeCloseTo(750, 0);
+it('wins at the target, and pays extra only for ground well above it', () => {
+    const s = make({ target: 0.5, time: 60 });
+    s.score = 1000;
+    s.captured = Math.round(s.total * 0.55);
+    expect(s.bonus().efficiency).toBe(0);
+    s.captured = Math.round(s.total * 0.65);
+    expect(s.bonus().share).toBeCloseTo(0.3, 2);
+    s.captured = Math.round(s.total * 0.75);
+    expect(s.bonus().share).toBeCloseTo(0.6 + 0.6, 1);
+  });
+  it('raises the multiplier for bold captures only, and more for bigger ones', () => {
+    const after = (x: number) => {
+      const s = make({ balls: ['ion'], target: 2 });
+      const b = s.balls[0]!;
+      b.p = [30, 10, 0.5];
+      b.v = [0.01, 0.01, 0];
+      s.startCut(0, x, 10, 0);
+      while (s.cut) s.step();
+      return s.mult;
+    };
+    expect([after(0), after(2), after(7), after(14)]).toEqual([1, 2, 3, 4]);
   });
 });
 
@@ -146,5 +161,70 @@ describe('invariants', () => {
     expect(b.balls).toEqual(a.balls);
     expect(b.cells).toEqual(a.cells);
     expect(b.score).toBe(a.score);
+  });
+});
+
+describe('board mechanics', () => {
+  const lone = (extra: Partial<LevelConfig>, p: [number, number, number], v: [number, number, number]) => {
+    const s = make({ balls: ['ion'], target: 2, time: 99, ...extra });
+    Object.assign(s.balls[0]!, { p, v });
+    return s;
+  };
+  const steps = (s: Sim, seconds: number) => {
+    for (let t = 0; t < seconds; t += STEP) s.step();
+  };
+  it('a lit firewall stops balls, a dark one lets them through, and walls ignore both', () => {
+    const gates = [{ r: [15, 0, 2, 20] as [number, number, number, number], on: 3, off: 3 }];
+    const s = lone({ gates }, [10, 10, 0.5], [6, 0.01, 0]);
+    steps(s, 1.5);
+    expect(s.balls[0]!.p[0]).toBeLessThan(15);
+    const t = lone({ gates: [{ ...gates[0]!, shift: 3 }] }, [10, 10, 0.5], [6, 0.01, 0]);
+    steps(t, 1.5);
+    expect(t.balls[0]!.p[0]).toBeGreaterThan(17);
+    const c = lone({ gates }, [28, 4, 0.5], [0.01, 0.01, 0]);
+    c.startCut(1, 5, 10, 0);
+    while (c.cut) c.step();
+    expect(c.cells[c.idx(16, 10, 0)]).toBeGreaterThanOrEqual(2);
+  });
+  it('a firewall that lights around a ball lets it leave', () => {
+    const s = lone({ gates: [{ r: [15, 0, 2, 20], on: 9, off: 1, shift: 9.05 }] }, [15.4, 10, 0.5], [1.2, 0.01, 0]);
+    steps(s, 3);
+    expect(s.balls[0]!.p[0]).toBeGreaterThan(17.4);
+  });
+  it('balls run faster on slick ground', () => {
+    const at = (slick?: [number, number, number, number][]) => {
+      const s = lone(slick ? { slick } : {}, [4, 10, 0.5], [6, 0.01, 0]);
+      steps(s, 1);
+      return s.balls[0]!.p[0] - 4;
+    };
+    expect(at([[0, 0, 32, 20]]) / at()).toBeCloseTo(1.6, 1);
+  });
+  it('a well bends paths without changing speed, until it is captured', () => {
+    const wells: [number, number, number][] = [[8, 10, 0.5]];
+    const s = lone({ wells }, [12, 10, 0.5], [0.01, 6, 0]);
+    steps(s, 0.4);
+    const { v } = s.balls[0]!;
+    expect(v[0]).toBeLessThan(-0.5);
+    expect(Math.hypot(...v)).toBeCloseTo(s.balls[0]!.speed * Math.SQRT2, 1);
+    Object.assign(s.balls[0]!, { p: [28, 10, 0.5], v: [0.01, 0.01, 0] });
+    s.startCut(0, 18, 10, 0);
+    s.balls[0]!.p = [28, 10, 0.5];
+    while (s.cut) s.step();
+    expect(s.pulling).toEqual([false]);
+    expect(s.events.some((e) => e.t === 'wellOut')).toBe(true);
+  });
+  it('no ball ever ends up inside a wall, whatever the level throws at it', () => {
+    for (const l of LEVELS) {
+      const s = new Sim({ ...l, lives: 999, time: 999, target: 2 });
+      const rng = new Rng(7);
+      for (let i = 0; i < 120 * 25; i++) {
+        if (i % 40 === 0) s.startCut(rng.int(s.flat ? 2 : 3) as Axis, rng.int(s.w), rng.int(s.h), rng.int(s.d));
+        s.step();
+        for (const b of s.balls) {
+          const c = s.cells[s.idx(...(b.p.map(Math.floor) as [number, number, number]))]!;
+          if (!(c < Cell.Wall) || b.p.some((v) => !Number.isFinite(v))) throw new Error(`${l.id}: ${b.kind} at ${b.p.join()} in cell ${c}`);
+        }
+      }
+    }
   });
 });

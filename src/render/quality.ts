@@ -14,51 +14,64 @@ export const TIERS: Record<Exclude<QualityName, 'auto'>, Tier> = {
 };
 
 /**
- * Watches frame times and moves the pixel budget. It judges the slow frames, not the average,
- * because those are the ones a player feels. It backs off after each failed attempt to go up,
- * so it settles instead of hunting.
+ * Watches frame times and moves the pixel budget. It counts late frames rather than averaging,
+ * because those are the ones a player feels. During play it only ever steps down. Steps up wait for
+ * menus, where a hitch costs nothing, and never go back to a setting that has already failed.
  */
 export class Governor {
   mp = 1.1;
   samples = 2;
   private times: number[] = [];
   private calm = 0;
-  private patience = 4;
-  private lastUp = -1;
+  /** Cost of the cheapest setting that was too slow. */
+  private ceiling = Infinity;
   /** Display refresh interval estimate, in ms. */
   private refresh = 16.7;
+
+  /** Begin from where an earlier visit settled. */
+  restore(at: { mp: number; samples: number } | null): void {
+    if (at) Object.assign(this, { mp: at.mp, samples: at.samples });
+  }
 
   reset(): void {
     this.times = [];
     this.calm = 0;
   }
 
+  private static cost(mp: number, samples: number): number {
+    return mp * (1 + samples * 0.12);
+  }
+
   /** Returns true when the drawing buffer should change size. */
-  sample(ms: number): boolean {
+  sample(ms: number, canClimb: boolean): boolean {
     if (ms > 250) return false;
     this.times.push(ms);
-    if (this.times.length < 75) return false;
+    if (this.times.length < 90) return false;
     const s = this.times.sort((a, b) => a - b);
-    const p80 = s[Math.floor(s.length * 0.8)]!;
     this.refresh = Math.max(6.9, Math.min(this.refresh, s[Math.floor(s.length * 0.2)]!));
     const goal = Math.max(16.7, this.refresh);
+    const late = s.filter((t) => t > goal * 1.3).length / s.length;
     this.times = [];
-    if (p80 > goal * 1.22) {
+    if (late > 0.08) {
       this.calm = 0;
-      if (this.lastUp >= 0) this.patience = Math.min(40, this.patience * 2);
-      this.lastUp = -1;
-      if (this.samples > 0 && p80 > goal * 1.5) this.samples = 0;
-      else this.mp = Math.max(0.4, this.mp * (p80 > goal * 1.7 ? 0.66 : 0.82));
+      this.ceiling = Math.min(this.ceiling, Governor.cost(this.mp, this.samples));
+      if (this.mp > 0.95) this.mp = Math.max(0.9, this.mp * (late > 0.5 ? 0.66 : 0.82));
+      else if (this.samples > 0) this.samples -= 2;
+      else if (this.mp > 0.4) this.mp = Math.max(0.4, this.mp * 0.8);
+      else return false;
       return true;
     }
-    this.calm++;
-    if (this.calm < this.patience) return false;
+    if (!canClimb || late > 0.02 || ++this.calm < 2) return false;
     this.calm = 0;
-    if (this.mp >= 3.4 && this.samples >= 4) return false;
-    this.lastUp = 1;
-    if (this.mp < 1.3) this.mp *= 1.2;
-    else if (this.samples < 4) this.samples += 2;
-    else this.mp *= 1.25;
+    let { mp, samples } = this;
+    if (samples < 2) samples = 2;
+    else if (mp < 1.7) mp *= 1.2;
+    else if (samples < 4) samples = 4;
+    else if (mp < 3.4) mp *= 1.25;
+    else return false;
+    // Leave some room below what failed, since play is heavier than a menu.
+    if (Governor.cost(mp, samples) > this.ceiling * 0.88) return false;
+    Object.assign(this, { mp, samples });
     return true;
   }
 }

@@ -1,5 +1,5 @@
 import { Rng } from '../core/rng';
-import { STEP, type Sim } from './sim';
+import { BOLD, STEP, type Sim } from './sim';
 import { Cell, type Axis } from './types';
 
 export interface BotOptions {
@@ -12,12 +12,17 @@ export interface BotOptions {
   greed: number;
   /** Extra futures each cut must survive, with late and misplaced clicks. 0 trusts the first. */
   margin?: number;
+  /** Start with six of the smallest cuts there are. */
+  small?: boolean;
 }
 export const PERFECT: BotOptions = { tries: 36, jitter: 0, delay: 0, greed: 0.12 };
 export const HUMAN: BotOptions = { tries: 14, jitter: 0.8, delay: 0.22, greed: 0.1 };
 
 /** Someone who has played a while: human hands, but only takes cuts with room for error. */
 export const CAREFUL: BotOptions = { tries: 14, jitter: 0.7, delay: 0.2, greed: 0.1, margin: 3 };
+
+/** Someone gaming the score: a row of slivers first, then normal play. It must never pay better. */
+export const FARMER: BotOptions = { ...PERFECT, small: true };
 
 export interface Aim {
   normal: Axis;
@@ -54,7 +59,9 @@ export class Bot {
       let guard = 0;
       while (s.cut && s.status === 'play' && guard++ < 260) s.step(STEP * 2);
       if (s.hits > hits || s.status === 'lost' || s.shield < sim.shield) continue;
-      const value = s.pct - sim.pct + 0.06 * Math.max(0, s.regions - sim.regions) + (s.status === 'won' ? 0.2 : 0);
+      const gain = s.pct - sim.pct;
+      if (this.opt.small && sim.cuts < 6 && gain > BOLD) continue;
+      const value = this.opt.small && sim.cuts < 6 ? 0.5 - gain : s.pct - sim.pct + 0.06 * Math.max(0, s.regions - sim.regions) + (s.status === 'won' ? 0.2 : 0);
       if (best && value <= best.value) continue;
       if (this.opt.margin && !this.robust(sim, normal, x, y, z)) continue;
       best = { normal, x, y, z, value };
@@ -98,7 +105,7 @@ export class Bot {
     this.wait += dt;
     const aim = this.choose(sim);
     if (!aim) return null;
-    const need = Math.min(this.opt.greed, (0.75 - sim.pct) * 0.4) * Math.max(0.05, 1 - this.wait / 4);
+    const need = Math.min(this.opt.greed, (sim.cfg.target - sim.pct) * 0.4) * Math.max(0.05, 1 - this.wait / 4);
     if (aim.value < need) return null;
     if (this.opt.delay === 0) return aim;
     this.pending = { aim, in: this.opt.delay };

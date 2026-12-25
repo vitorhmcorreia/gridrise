@@ -1,2 +1,2 @@
 import { endless } from './endless';
-endless(false, [1, 4, 8, 12]);
+endless(false, [1, 5, 9, 14, 20]);
