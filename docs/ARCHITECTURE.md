@@ -188,9 +188,8 @@ events in browsers, so `poll()` reads it once per frame; it also drives the menu
 Menus and HUD are DOM elements over the canvas, built with a ten-line helper instead of a framework. They get
 real focus, real buttons and sharp text at any resolution. The HUD writes to the page only when a value changes.
 
-The app icon is drawn once, in `public/icon.svg`. The PNGs beside it are made from it, for iPhones, older browsers and
-Android installs, so make them again if it changes: `rsvg-convert -w 32 -h 32 public/icon.svg -o public/icon-32.png`, and the
-same at 192 and 512. `apple-touch-icon.png` (180) comes from a copy without the `rx="13"`, because iOS rounds the corners itself.
+The app icon is drawn once, in `public/icon.svg`. `scripts/icons.sh` makes the PNGs beside it, for iPhones, older browsers
+and Android installs, so run it again if the drawing changes.
 
 ## Saving (`src/game/save.ts`)
 
@@ -208,6 +207,7 @@ default, so a damaged save can never stop the game from starting.
 | `node scripts/perf.mjs` | Through `shot.mjs`: GPU, CPU and frame times for chosen levels and quality |
 | `node scripts/audio.mjs` | Through `shot.mjs`: renders songs and effects to WAV and reports loudness |
 | `node scripts/shot.mjs` | Runs a scenario on the real GPU and takes pictures |
+| `scripts/icons.sh` | Makes the PNG icons from `public/icon.svg` (needs `rsvg-convert`) |
 
 Adding `?debug` to the address exposes `window.game` and `window.view`, which the scripts use.
 
