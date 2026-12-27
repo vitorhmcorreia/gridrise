@@ -187,3 +187,8 @@ none. A run saved in the middle of a level that changed usually starts that leve
 goes on under the new rules. *Considered:* a longer clock (more waiting), a shorter one (the same loss, sooner), and faster walls
 with 12 balls (roughly 1.5 to 2.5 times as long on flat levels, in five games per level). *Corrected the same day:* the first text
 gave the old share of waiting without the new one, and said that a saved level always starts over.
+
+## D31. Google Search Console, by a tag in the page (2026-12-27)
+The owner wants the game on Google and to see whether people find it there. `index.html` carries Google's verification tag.
+It runs nothing and sends nothing; it has to stay, or Google drops the verification. *Considered:* verifying the whole domain
+(not possible, `github.io` is not ours), and a sitemap (no use for a site of one page).
