@@ -188,6 +188,10 @@ events in browsers, so `poll()` reads it once per frame; it also drives the menu
 Menus and HUD are DOM elements over the canvas, built with a ten-line helper instead of a framework. They get
 real focus, real buttons and sharp text at any resolution. The HUD writes to the page only when a value changes.
 
+The app icon is drawn once, in `public/icon.svg`. The PNGs beside it are made from it, for iPhones, older browsers and
+Android installs, so make them again if it changes: `rsvg-convert -w 32 -h 32 public/icon.svg -o public/icon-32.png`, and the
+same at 192 and 512. `apple-touch-icon.png` (180) comes from a copy without the `rx="13"`, because iOS rounds the corners itself.
+
 ## Saving (`src/game/save.ts`)
 
 One `localStorage` entry with a version number. Reading is defensive: anything missing or malformed gets its
